@@ -1,0 +1,215 @@
+"""GitHub Releases auto-updater & built-in first-time USB ESP32 flasher for Sprout."""
+from __future__ import annotations
+
+import io
+import os
+import subprocess
+import sys
+import tempfile
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from typing import Any
+
+import requests
+import serial.tools.list_ports
+
+APP_VERSION = "1.0.0"
+GITHUB_REPO = "krystakae/sprout-desk-buddy"
+RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+
+
+def _parse_version(v: str) -> tuple[int, ...]:
+    clean = v.strip().lstrip("vV")
+    parts: list[int] = []
+    for p in clean.split("."):
+        num = "".join(ch for ch in p if ch.isdigit())
+        parts.append(int(num) if num else 0)
+    return tuple(parts) or (0,)
+
+
+def check_latest_release() -> dict[str, Any]:
+    """Query public GitHub Releases API (no auth/key required) for newer Sprout versions."""
+    try:
+        r = requests.get(
+            RELEASES_API,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": f"SproutDeskBuddy/{APP_VERSION}",
+            },
+            timeout=6.0,
+        )
+        if r.status_code == 404:
+            return {
+                "ok": True,
+                "current_version": APP_VERSION,
+                "latest_version": APP_VERSION,
+                "update_available": False,
+                "message": "No releases published yet.",
+            }
+        if r.status_code != 200:
+            return {"ok": False, "error": f"GitHub API returned HTTP {r.status_code}"}
+
+        data = r.json()
+        tag = str(data.get("tag_name") or APP_VERSION)
+        latest_ver = tag.lstrip("vV")
+        assets = data.get("assets") or []
+
+        exe_url = ""
+        fw_ota_url = ""
+        fw_merged_url = ""
+        for a in assets:
+            name = str(a.get("name") or "").lower()
+            url = str(a.get("browser_download_url") or "")
+            if name.endswith(".exe"):
+                exe_url = url
+            elif "merged" in name and name.endswith(".bin"):
+                fw_merged_url = url
+            elif name.endswith(".bin"):
+                fw_ota_url = url
+
+        update_avail = _parse_version(latest_ver) > _parse_version(APP_VERSION)
+        return {
+            "ok": True,
+            "current_version": APP_VERSION,
+            "latest_version": latest_ver,
+            "tag": tag,
+            "update_available": update_avail,
+            "release_url": str(data.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases"),
+            "notes": str(data.get("body") or "")[:300],
+            "exe_url": exe_url,
+            "fw_ota_url": fw_ota_url,
+            "fw_merged_url": fw_merged_url,
+            "is_installed_exe": bool(getattr(sys, "frozen", False)),
+        }
+    except Exception as exc:
+        return {"ok": False, "current_version": APP_VERSION, "error": str(exc)}
+
+
+def download_file(url: str, dest: Path, timeout: float = 60.0) -> Path:
+    r = requests.get(
+        url,
+        headers={"User-Agent": f"SproutDeskBuddy/{APP_VERSION}"},
+        stream=True,
+        timeout=timeout,
+    )
+    r.raise_for_status()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(dest, "wb") as f:
+        for chunk in r.iter_content(chunk_size=65536):
+            if chunk:
+                f.write(chunk)
+    return dest
+
+
+def apply_windows_exe_update(exe_url: str) -> dict[str, Any]:
+    """Download updated Sprout.exe and spawn a tiny Windows self-replace + relaunch helper."""
+    if not getattr(sys, "frozen", False):
+        return {
+            "ok": False,
+            "error": "You are running from Python source. Install Sprout.exe or run git pull to update.",
+        }
+    if not exe_url:
+        return {"ok": False, "error": "Release does not include a Sprout.exe download."}
+
+    current_exe = Path(sys.executable).resolve()
+    tmp_dir = Path(tempfile.gettempdir()) / "SproutUpdater"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    new_exe = tmp_dir / "Sprout_new.exe"
+    bat_path = tmp_dir / "apply_update.cmd"
+
+    try:
+        download_file(exe_url, new_exe, timeout=90.0)
+        pid = os.getpid()
+        script = (
+            "@echo off\r\n"
+            f"set PID={pid}\r\n"
+            ":waitloop\r\n"
+            'tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL\r\n'
+            "if not errorlevel 1 (\r\n"
+            "  timeout /t 1 /nobreak >NUL\r\n"
+            "  goto waitloop\r\n"
+            ")\r\n"
+            "timeout /t 1 /nobreak >NUL\r\n"
+            f'move /Y "{new_exe}" "{current_exe}" >NUL\r\n'
+            f'start "" "{current_exe}"\r\n'
+            'del "%~f0"\r\n'
+        )
+        bat_path.write_text(script, encoding="utf-8")
+        subprocess.Popen(
+            ["cmd.exe", "/c", str(bat_path)],
+            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS,
+            close_fds=True,
+        )
+        return {"ok": True, "restarting": True, "message": "Update downloaded! Restarting Sprout..."}
+    except Exception as exc:
+        return {"ok": False, "error": f"Update failed: {exc}"}
+
+
+def list_serial_ports() -> list[dict[str, Any]]:
+    ports = []
+    for p in serial.tools.list_ports.comports():
+        desc = f"{p.description} {p.manufacturer or ''} {p.hwid}".upper()
+        is_ch340 = any(k in desc for k in ("CH340", "1A86:7523", "USB-SERIAL", "CP210"))
+        ports.append({
+            "port": p.device,
+            "description": p.description or p.device,
+            "recommended": is_ch340,
+        })
+    ports.sort(key=lambda x: (not x["recommended"], x["port"]))
+    return ports
+
+
+def flash_merged_firmware_usb(port: str, bin_path: Path, no_reset: bool = True) -> dict[str, Any]:
+    """Flash a merged single-file ESP32 image at 0x0 using bundled esptool."""
+    if not port:
+        return {"ok": False, "error": "Select a USB COM port first."}
+    if not bin_path.exists():
+        return {"ok": False, "error": f"Firmware file not found: {bin_path}"}
+
+    try:
+        import esptool  # Bundled into Sprout.exe via PyInstaller
+    except ImportError:
+        return {"ok": False, "error": "esptool is not installed in this environment."}
+
+    args = [
+        "--chip", "esp32",
+        "--port", port,
+        "--baud", "460800",
+        "--before", "no-reset" if no_reset else "default-reset",
+        "--after", "hard-reset",
+        "write-flash", "-z",
+        "--flash-mode", "dio",
+        "--flash-freq", "40m",
+        "--flash-size", "4MB",
+        "0x0", str(bin_path),
+    ]
+
+    buf = io.StringIO()
+    try:
+        with redirect_stdout(buf), redirect_stderr(buf):
+            esptool.main(args)
+        return {
+            "ok": True,
+            "message": f"Flashed Sprout cleanly onto {port}! Cube is rebooting now.",
+            "log": buf.getvalue()[-800:],
+        }
+    except SystemExit as exc:
+        out = buf.getvalue()
+        if exc.code == 0:
+            return {"ok": True, "message": f"Flashed Sprout cleanly onto {port}!", "log": out[-800:]}
+        return {"ok": False, "error": _friendly_flash_error(out), "log": out[-800:]}
+    except Exception as exc:
+        out = buf.getvalue()
+        return {"ok": False, "error": _friendly_flash_error(f"{exc}\n{out}"), "log": out[-800:]}
+
+
+def _friendly_flash_error(raw: str) -> str:
+    low = raw.lower()
+    if "wrong boot mode" in low or "failed to connect" in low or "timed out waiting for packet" in low:
+        return (
+            "Cube wasn't in bootloader mode yet. Unplug USB-C, bridge the 2 BOOT pads on the back of the PCB, "
+            "plug USB-C in for 1 second, release the bridge (screen stays dark), and click Flash again!"
+        )
+    if "could not open" in low or "access is denied" in low:
+        return "Could not open COM port. Make sure no other serial monitor is open and the cable is seated firmly."
+    return raw.strip().splitlines()[-1] if raw.strip() else "USB flashing failed."

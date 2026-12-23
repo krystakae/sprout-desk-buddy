@@ -1,0 +1,329 @@
+#pragma once
+#include <Arduino.h>
+
+#ifndef TFT_PWER_PIN
+#define TFT_PWER_PIN 21
+#endif
+
+#ifndef TFT_BL
+#define TFT_BL 19
+#endif
+
+#ifndef TOUCH_PIN
+#define TOUCH_PIN 32
+#endif
+
+#define FW_VERSION "1.0.0"
+#define DEVICE_HOSTNAME "sprout"
+#define SCREEN_W 240
+#define SCREEN_H 240
+#define BAND_H 48  // 240 / 48 = 5 horizontal strips (~23 KB RAM total)
+
+// Backlight PWM config (active LOW on NM-TV-1.54: duty 0 = full bright, 255 = off)
+#define BL_PWM_CHANNEL 0
+#define BL_PWM_FREQ 5000
+#define BL_PWM_RES 8
+
+enum class ScreenMode : uint8_t {
+    Pet = 0,
+    Clock = 1
+};
+
+enum class ThemeId : uint8_t {
+    Classic = 0,
+    Sakura = 1,
+    Sage = 2,
+    Autumn = 3,
+    Lavender = 4
+};
+
+enum class WeatherKind : uint8_t {
+    Unknown = 0,
+    Clear = 1,
+    PartlyCloudy = 2,
+    Cloudy = 3,
+    Rain = 4,
+    Snow = 5,
+    Storm = 6
+};
+
+enum class MoodOverride : uint8_t {
+    Auto = 0,
+    Cozy = 1,
+    Happy = 2,
+    Sleepy = 3,
+    Sunny = 4,
+    Rainy = 5,
+    Chilly = 6,
+    Snowy = 7,
+    Stormy = 8,
+    Tornado = 9,
+    Windy = 10
+};
+
+enum class AlertKind : uint8_t {
+    None = 0,
+    Windy = 1,
+    Storm = 2,
+    Tornado = 3
+};
+
+enum class TimeOverride : uint8_t {
+    Auto = 0,
+    Morning = 1,
+    Day = 2,
+    Sunset = 3,
+    Night = 4
+};
+
+enum class AccessoryPref : uint8_t {
+    Seasonal = 0,
+    Daily = 1,
+    None = 2,
+    Flower = 3,
+    Witch = 4,
+    Bow = 5,
+    Beanie = 6,
+    Leaf = 7
+};
+
+enum class BubbleKind : uint8_t {
+    Note = 0,
+    Hydrate = 1,
+    Stretch = 2,
+    Love = 3
+};
+
+struct SproutConfig {
+    char name[20] = "Sprout";
+    ScreenMode mode = ScreenMode::Pet;
+    ThemeId theme = ThemeId::Classic;
+    uint8_t brightness = 80;       // 10..100
+    uint8_t nightDim = 22;         // 5..60
+    uint8_t rotation = 0;          // 0..3 (0, 90, 180, 270 deg)
+    bool use24h = false;           // false = 12-hour clock
+    bool useCelsius = false;       // false = Fahrenheit
+    uint16_t wakeMin = 450;        // 7:30 AM
+    uint16_t sleepMin = 1350;      // 10:30 PM
+    bool autoSleep = true;
+    char wifiSsid[64] = "";
+    char wifiPass[64] = "";
+    char city[48] = "";
+    float lat = 0.0f;
+    float lon = 0.0f;
+    bool hasLocation = false;
+    int32_t tzOffsetSec = -21600;  // Default US Central (-6h), synced from PC
+    uint32_t pats = 0;
+    AccessoryPref accessory = AccessoryPref::Seasonal;
+};
+
+struct SproutRuntime {
+    bool sleeping = false;
+    bool manualSleepOverride = false;
+    bool lastScheduledSleep = false;
+    MoodOverride moodOverride = MoodOverride::Auto;
+    TimeOverride timeOverride = TimeOverride::Auto;
+
+    // Affection & Focus celebration animation state
+    unsigned long happyUntilMs = 0;
+    unsigned long confettiUntilMs = 0;
+    unsigned long lastPetMs = 0;
+
+    // Focus / Pomodoro timer state
+    bool timerRunning = false;
+    bool timerPaused = false;
+    uint32_t timerTotalSec = 1500;
+    uint32_t timerRemSec = 0;
+    unsigned long timerLastTickMs = 0;
+    char timerLabel[20] = "Focus";
+
+    // Windows "Now Playing" state (shown on Cozy Clock)
+    bool mediaPlaying = false;
+    char mediaTitle[64] = "";
+    char mediaArtist[48] = "";
+
+    // Speech bubble state
+    char bubbleText[120] = "";
+    BubbleKind bubbleKind = BubbleKind::Note;
+    unsigned long bubbleUntilMs = 0;
+
+    // Live weather state
+    bool weatherValid = false;
+    int16_t weatherCode = -1;
+    WeatherKind weatherKind = WeatherKind::Unknown;
+    float tempC = 20.0f;
+    float windKmh = 0.0f;
+    AlertKind alertKind = AlertKind::None;
+    char alertTitle[40] = "";
+    unsigned long lastWeatherFetchMs = 0;
+
+    // Time state
+    bool timeValid = false;
+    int hour = 12;
+    int minute = 0;
+    int second = 0;
+    int weekday = 2; // 0=Sun..6=Sat
+    int month = 12;
+    int day = 22;
+    int year = 2026;
+
+    // Network & events
+    bool wifiConnected = false;
+    char ipStr[20] = "";
+    uint32_t eventSeq = 0;
+    char lastEvent[24] = "boot";
+};
+
+inline ThemeId themeFromName(const char* s) {
+    if (!s) return ThemeId::Classic;
+    if (strcasecmp(s, "sakura") == 0) return ThemeId::Sakura;
+    if (strcasecmp(s, "sage") == 0) return ThemeId::Sage;
+    if (strcasecmp(s, "autumn") == 0) return ThemeId::Autumn;
+    if (strcasecmp(s, "lavender") == 0) return ThemeId::Lavender;
+    return ThemeId::Classic;
+}
+
+inline const char* themeToName(ThemeId t) {
+    switch (t) {
+        case ThemeId::Sakura: return "sakura";
+        case ThemeId::Sage: return "sage";
+        case ThemeId::Autumn: return "autumn";
+        case ThemeId::Lavender: return "lavender";
+        default: return "classic";
+    }
+}
+
+inline WeatherKind weatherKindFromWmo(int code) {
+    if (code < 0) return WeatherKind::Unknown;
+    if (code == 0 || code == 1) return WeatherKind::Clear;
+    if (code == 2) return WeatherKind::PartlyCloudy;
+    if (code == 3 || code == 45 || code == 48) return WeatherKind::Cloudy;
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return WeatherKind::Rain;
+    if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return WeatherKind::Snow;
+    if (code >= 95) return WeatherKind::Storm;
+    return WeatherKind::PartlyCloudy;
+}
+
+inline const char* weatherKindLabel(WeatherKind k) {
+    switch (k) {
+        case WeatherKind::Clear: return "Sunny";
+        case WeatherKind::PartlyCloudy: return "Partly Cloudy";
+        case WeatherKind::Cloudy: return "Cloudy";
+        case WeatherKind::Rain: return "Rainy";
+        case WeatherKind::Snow: return "Snowy";
+        case WeatherKind::Storm: return "Stormy";
+        default: return "Cozy";
+    }
+}
+
+inline MoodOverride moodFromName(const char* s) {
+    if (!s) return MoodOverride::Auto;
+    if (strcasecmp(s, "cozy") == 0) return MoodOverride::Cozy;
+    if (strcasecmp(s, "happy") == 0) return MoodOverride::Happy;
+    if (strcasecmp(s, "sleepy") == 0) return MoodOverride::Sleepy;
+    if (strcasecmp(s, "sunny") == 0) return MoodOverride::Sunny;
+    if (strcasecmp(s, "rainy") == 0) return MoodOverride::Rainy;
+    if (strcasecmp(s, "chilly") == 0) return MoodOverride::Chilly;
+    if (strcasecmp(s, "snowy") == 0) return MoodOverride::Snowy;
+    if (strcasecmp(s, "stormy") == 0 || strcasecmp(s, "storm") == 0) return MoodOverride::Stormy;
+    if (strcasecmp(s, "tornado") == 0) return MoodOverride::Tornado;
+    if (strcasecmp(s, "windy") == 0) return MoodOverride::Windy;
+    return MoodOverride::Auto;
+}
+
+inline const char* moodToName(MoodOverride m) {
+    switch (m) {
+        case MoodOverride::Cozy: return "cozy";
+        case MoodOverride::Happy: return "happy";
+        case MoodOverride::Sleepy: return "sleepy";
+        case MoodOverride::Sunny: return "sunny";
+        case MoodOverride::Rainy: return "rainy";
+        case MoodOverride::Chilly: return "chilly";
+        case MoodOverride::Snowy: return "snowy";
+        case MoodOverride::Stormy: return "stormy";
+        case MoodOverride::Tornado: return "tornado";
+        case MoodOverride::Windy: return "windy";
+        default: return "auto";
+    }
+}
+
+inline AlertKind alertFromName(const char* s) {
+    if (!s) return AlertKind::None;
+    if (strcasecmp(s, "tornado") == 0) return AlertKind::Tornado;
+    if (strcasecmp(s, "storm") == 0) return AlertKind::Storm;
+    if (strcasecmp(s, "windy") == 0) return AlertKind::Windy;
+    return AlertKind::None;
+}
+
+inline const char* alertToName(AlertKind a) {
+    switch (a) {
+        case AlertKind::Tornado: return "tornado";
+        case AlertKind::Storm: return "storm";
+        case AlertKind::Windy: return "windy";
+        default: return "none";
+    }
+}
+
+inline TimeOverride timeOverrideFromName(const char* s) {
+    if (!s) return TimeOverride::Auto;
+    if (strcasecmp(s, "morning") == 0) return TimeOverride::Morning;
+    if (strcasecmp(s, "day") == 0 || strcasecmp(s, "daytime") == 0) return TimeOverride::Day;
+    if (strcasecmp(s, "sunset") == 0 || strcasecmp(s, "dusk") == 0) return TimeOverride::Sunset;
+    if (strcasecmp(s, "night") == 0 || strcasecmp(s, "nighttime") == 0) return TimeOverride::Night;
+    return TimeOverride::Auto;
+}
+
+inline const char* timeOverrideToName(TimeOverride t) {
+    switch (t) {
+        case TimeOverride::Morning: return "morning";
+        case TimeOverride::Day: return "day";
+        case TimeOverride::Sunset: return "sunset";
+        case TimeOverride::Night: return "night";
+        default: return "auto";
+    }
+}
+
+inline AccessoryPref accessoryFromName(const char* s) {
+    if (!s) return AccessoryPref::Seasonal;
+    if (strcasecmp(s, "daily") == 0) return AccessoryPref::Daily;
+    if (strcasecmp(s, "none") == 0) return AccessoryPref::None;
+    if (strcasecmp(s, "flower") == 0) return AccessoryPref::Flower;
+    if (strcasecmp(s, "witch") == 0) return AccessoryPref::Witch;
+    if (strcasecmp(s, "bow") == 0) return AccessoryPref::Bow;
+    if (strcasecmp(s, "beanie") == 0) return AccessoryPref::Beanie;
+    if (strcasecmp(s, "leaf") == 0) return AccessoryPref::Leaf;
+    return AccessoryPref::Seasonal;
+}
+
+inline const char* accessoryToName(AccessoryPref a) {
+    switch (a) {
+        case AccessoryPref::Daily: return "daily";
+        case AccessoryPref::None: return "none";
+        case AccessoryPref::Flower: return "flower";
+        case AccessoryPref::Witch: return "witch";
+        case AccessoryPref::Bow: return "bow";
+        case AccessoryPref::Beanie: return "beanie";
+        case AccessoryPref::Leaf: return "leaf";
+        default: return "seasonal";
+    }
+}
+
+// Resolve Seasonal or Daily preference into a concrete accessory for drawing
+inline AccessoryPref resolveActiveAccessory(AccessoryPref pref, int year, int month, int day) {
+    if (pref == AccessoryPref::Seasonal) {
+        if (month == 12 || month == 1 || month == 2) return AccessoryPref::Beanie;
+        if (month >= 3 && month <= 5) return AccessoryPref::Flower;
+        if (month >= 6 && month <= 8) return AccessoryPref::Leaf;
+        if (month == 10) return AccessoryPref::Witch;
+        return AccessoryPref::Bow;
+    }
+    if (pref == AccessoryPref::Daily) {
+        static const AccessoryPref kPool[5] = {
+            AccessoryPref::Flower, AccessoryPref::Witch, AccessoryPref::Bow,
+            AccessoryPref::Beanie, AccessoryPref::Leaf
+        };
+        uint32_t seed = (uint32_t)(year * 372 + month * 31 + day);
+        return kPool[seed % 5];
+    }
+    return pref;
+}

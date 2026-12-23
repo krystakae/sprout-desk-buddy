@@ -1,0 +1,1364 @@
+#pragma once
+#include <Arduino.h>
+#include <Client.h>
+#include <TFT_eSPI.h>
+#include <math.h>
+#include "config.h"
+#include "themes.h"
+
+// Lightweight viewport-offset wrapper over a 240x48 TFT_eSprite strip.
+// Gives 100% flicker-free full-screen cottagecore animations in only ~23 KB RAM!
+struct BandCanvas {
+    TFT_eSprite& s;
+    int oy; // band top Y in screen coordinates
+
+    inline void fillRect(int x, int y, int w, int h, uint16_t c) { s.fillRect(x, y - oy, w, h, c); }
+    inline void drawRect(int x, int y, int w, int h, uint16_t c) { s.drawRect(x, y - oy, w, h, c); }
+    inline void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) { s.fillRoundRect(x, y - oy, w, h, r, c); }
+    inline void drawRoundRect(int x, int y, int w, int h, int r, uint16_t c) { s.drawRoundRect(x, y - oy, w, h, r, c); }
+    inline void fillCircle(int x, int y, int r, uint16_t c) { s.fillCircle(x, y - oy, r, c); }
+    inline void drawCircle(int x, int y, int r, uint16_t c) { s.drawCircle(x, y - oy, r, c); }
+    inline void fillEllipse(int x, int y, int rx, int ry, uint16_t c) { s.fillEllipse(x, y - oy, rx, ry, c); }
+    inline void drawEllipse(int x, int y, int rx, int ry, uint16_t c) { s.drawEllipse(x, y - oy, rx, ry, c); }
+    inline void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) {
+        s.fillTriangle(x0, y0 - oy, x1, y1 - oy, x2, y2 - oy, c);
+    }
+    inline void drawLine(int x0, int y0, int x1, int y1, uint16_t c) { s.drawLine(x0, y0 - oy, x1, y1 - oy, c); }
+    inline void drawFastHLine(int x, int y, int w, uint16_t c) { s.drawFastHLine(x, y - oy, w, c); }
+    inline void drawFastVLine(int x, int y, int h, uint16_t c) { s.drawFastVLine(x, y - oy, h, c); }
+    inline void drawPixel(int x, int y, uint16_t c) { s.drawPixel(x, y - oy, c); }
+    inline void drawString(const char* txt, int x, int y, int font) { s.drawString(txt, x, y - oy, font); }
+};
+
+struct HeartParticle {
+    float x, y, vx, vy;
+    uint8_t size;
+    unsigned long bornMs;
+    unsigned long lifeMs;
+    bool active;
+};
+
+class SproutRenderer {
+public:
+    explicit SproutRenderer(TFT_eSPI* tft) : _tft(tft), _strip(tft) {}
+
+    void begin() {
+        _strip.setColorDepth(16);
+        _strip.createSprite(SCREEN_W, BAND_H);
+        for (int i = 0; i < MAX_HEARTS; i++) _hearts[i].active = false;
+    }
+
+    void triggerHearts(int originX, int originY, int count) {
+        unsigned long now = millis();
+        int spawned = 0;
+        for (int i = 0; i < MAX_HEARTS && spawned < count; i++) {
+            if (!_hearts[i].active) {
+                _hearts[i].active = true;
+                _hearts[i].x = originX + (int)random(-22, 23);
+                _hearts[i].y = originY + (int)random(-10, 6);
+                _hearts[i].vx = (random(-12, 13)) * 0.04f;
+                _hearts[i].vy = -0.65f - (random(0, 10) * 0.05f);
+                _hearts[i].size = (spawned % 2 == 0) ? 5 : 4;
+                _hearts[i].bornMs = now;
+                _hearts[i].lifeMs = 1700 + random(0, 700);
+                spawned++;
+            }
+        }
+    }
+
+    void renderFrame(const SproutConfig& cfg, const SproutRuntime& rt) {
+        unsigned long now = millis();
+        updateParticles(now);
+
+        // Compute shared frame animation state once per frame
+        FrameAnim anim = computeAnim(cfg, rt, now);
+        const ThemePalette& pal = getThemePalette(cfg.theme);
+
+        // Render 5 horizontal bands (48 px tall each = 240 px)
+        for (int bandY = 0; bandY < SCREEN_H; bandY += BAND_H) {
+            BandCanvas c{_strip, bandY};
+            if (cfg.mode == ScreenMode::Clock) {
+                drawClockScene(c, cfg, rt, pal, anim, now);
+            } else {
+                drawPetScene(c, cfg, rt, pal, anim, now);
+            }
+            _strip.pushSprite(0, bandY);
+        }
+    }
+
+    // Stream the exact 240x240 RGB565 framebuffer rendered by the cube directly to a network client.
+    // Reuses the existing 240x48 _strip sprite so zero extra RAM is required.
+    void streamFrameTo(Client& out, const SproutConfig& cfg, const SproutRuntime& rt) {
+        unsigned long now = millis();
+        FrameAnim anim = computeAnim(cfg, rt, now);
+        const ThemePalette& pal = getThemePalette(cfg.theme);
+
+        for (int bandY = 0; bandY < SCREEN_H; bandY += BAND_H) {
+            BandCanvas c{_strip, bandY};
+            if (cfg.mode == ScreenMode::Clock) {
+                drawClockScene(c, cfg, rt, pal, anim, now);
+            } else {
+                drawPetScene(c, cfg, rt, pal, anim, now);
+            }
+
+            const uint8_t* ptr = (const uint8_t*)_strip.getPointer();
+            const size_t total = SCREEN_W * BAND_H * 2;
+            size_t sent = 0;
+            while (sent < total && out.connected()) {
+                size_t chunk = min<size_t>(1440, total - sent);
+                size_t written = out.write(ptr + sent, chunk);
+                if (written == 0) {
+                    return;
+                }
+                sent += written;
+            }
+            if (!out.connected()) {
+                return;
+            }
+        }
+    }
+
+private:
+    static constexpr int MAX_HEARTS = 8;
+
+    struct FrameAnim {
+        bool isNight;
+        bool isDusk;
+        bool isMorning;
+        bool isSleeping;
+        bool isHappy;
+        bool isRainy;
+        bool isStormy;
+        bool isTornado;
+        bool isWindy;
+        bool lightningActive;
+        bool isSnowy;
+        bool isSunnyWarm;
+        bool isChilly;
+        bool isCloudy;
+        bool isBlinking;
+        bool hasBubble;
+        bool isFocusing;
+        bool isConfetti;
+        bool isDancing;
+        AccessoryPref activeAcc;
+        int glanceX;
+        int bobY;
+        int squashX;
+        int shiverX;
+        int danceSwayX;
+        float tSec;
+        uint16_t skyTop;
+        uint16_t skyBot;
+    };
+
+    FrameAnim computeAnim(const SproutConfig& cfg, const SproutRuntime& rt, unsigned long now) {
+        FrameAnim a{};
+        a.tSec = now * 0.001f;
+        a.isSleeping = rt.sleeping || (rt.moodOverride == MoodOverride::Sleepy);
+        a.isHappy = (now < rt.happyUntilMs) || (rt.moodOverride == MoodOverride::Happy);
+        a.isFocusing = rt.timerRunning;
+        a.isConfetti = (now < rt.confettiUntilMs);
+        a.hasBubble = (rt.bubbleText[0] != '\0') && (now < rt.bubbleUntilMs);
+        a.activeAcc = resolveActiveAccessory(cfg.accessory, rt.year, rt.month, rt.day);
+
+        // Determine time-of-day sky phase (respecting manual Time-of-Day preview!)
+        int h = rt.timeValid ? rt.hour : 14;
+        if (rt.timeOverride == TimeOverride::Morning) {
+            a.isNight = false; a.isMorning = true; a.isDusk = false;
+        } else if (rt.timeOverride == TimeOverride::Day) {
+            a.isNight = false; a.isMorning = false; a.isDusk = false;
+        } else if (rt.timeOverride == TimeOverride::Sunset) {
+            a.isNight = false; a.isMorning = false; a.isDusk = true;
+        } else if (rt.timeOverride == TimeOverride::Night) {
+            a.isNight = true; a.isMorning = false; a.isDusk = false;
+        } else {
+            a.isNight = a.isSleeping || (h >= 20 || h < 6);
+            a.isMorning = !a.isNight && (h >= 6 && h < 11);
+            a.isDusk = !a.isNight && (h >= 17 && h < 20);
+        }
+
+        // Determine active weather & severe alert reactions (respecting manual mood override)
+        WeatherKind wk = rt.weatherValid ? rt.weatherKind : WeatherKind::Clear;
+        float tempC = rt.weatherValid ? rt.tempC : 20.0f;
+        float windKmh = rt.weatherValid ? rt.windKmh : 0.0f;
+        AlertKind alert = rt.alertKind;
+
+        if (rt.moodOverride == MoodOverride::Rainy) {
+            wk = WeatherKind::Rain; alert = AlertKind::None;
+        } else if (rt.moodOverride == MoodOverride::Stormy) {
+            wk = WeatherKind::Storm; alert = AlertKind::Storm;
+        } else if (rt.moodOverride == MoodOverride::Tornado) {
+            wk = WeatherKind::Storm; alert = AlertKind::Tornado;
+        } else if (rt.moodOverride == MoodOverride::Windy) {
+            wk = WeatherKind::PartlyCloudy; windKmh = 48.0f; alert = AlertKind::Windy;
+            a.isNight = false; a.isDusk = false;
+        } else if (rt.moodOverride == MoodOverride::Snowy) {
+            wk = WeatherKind::Snow; tempC = -1.0f; alert = AlertKind::None;
+        } else if (rt.moodOverride == MoodOverride::Sunny) {
+            wk = WeatherKind::Clear; tempC = 27.0f; alert = AlertKind::None;
+            if (rt.timeOverride == TimeOverride::Auto) {
+                a.isNight = false; a.isDusk = false; a.isMorning = false;
+            }
+        } else if (rt.moodOverride == MoodOverride::Chilly) {
+            wk = WeatherKind::PartlyCloudy; tempC = 3.0f; alert = AlertKind::None;
+        } else if (rt.moodOverride == MoodOverride::Cozy) {
+            wk = WeatherKind::PartlyCloudy; tempC = 20.0f; windKmh = 0.0f; alert = AlertKind::None;
+        }
+
+        a.isTornado = (alert == AlertKind::Tornado);
+        a.isStormy = !a.isTornado && ((wk == WeatherKind::Storm) || (alert == AlertKind::Storm));
+        a.isRainy = (wk == WeatherKind::Rain || a.isStormy);
+        a.isWindy = !a.isTornado && !a.isStormy && ((windKmh >= 32.0f) || (alert == AlertKind::Windy));
+        a.isSnowy = !a.isTornado && !a.isStormy && (wk == WeatherKind::Snow);
+        a.isCloudy = (wk == WeatherKind::Cloudy || wk == WeatherKind::PartlyCloudy || a.isRainy || a.isTornado);
+        a.isChilly = !a.isTornado && !a.isStormy && ((tempC <= 7.5f) || a.isSnowy);
+        a.isSunnyWarm = (!a.isNight && !a.isRainy && !a.isSnowy && !a.isTornado && !a.isWindy && wk == WeatherKind::Clear && tempC >= 24.0f);
+
+        // Periodic lightning flash during thunderstorms (double-flicker every 3.2s)
+        unsigned long lPhase = now % 3200UL;
+        a.lightningActive = a.isStormy && ((lPhase > 2500UL && lPhase < 2630UL) || (lPhase > 2700UL && lPhase < 2840UL));
+
+        // Sky gradient colors (cozy cottagecore + dramatic severe weather palettes)
+        if (a.isTornado) {
+            a.skyTop = rgb565(34, 52, 48);
+            a.skyBot = rgb565(74, 96, 82);
+        } else if (a.isStormy) {
+            if (a.lightningActive) {
+                a.skyTop = rgb565(136, 148, 174);
+                a.skyBot = rgb565(184, 194, 212);
+            } else {
+                a.skyTop = rgb565(34, 42, 64);
+                a.skyBot = rgb565(78, 90, 112);
+            }
+        } else if (a.isNight) {
+            a.skyTop = rgb565(20, 26, 48);
+            a.skyBot = rgb565(36, 46, 74);
+        } else if (a.isRainy) {
+            a.skyTop = rgb565(82, 100, 118);
+            a.skyBot = rgb565(138, 156, 168);
+        } else if (a.isSnowy) {
+            a.skyTop = rgb565(126, 148, 174);
+            a.skyBot = rgb565(204, 218, 232);
+        } else if (a.isDusk) {
+            a.skyTop = rgb565(96, 76, 126);
+            a.skyBot = rgb565(234, 152, 116);
+        } else if (a.isMorning) {
+            a.skyTop = rgb565(128, 178, 216);
+            a.skyBot = rgb565(248, 210, 178);
+        } else {
+            a.skyTop = rgb565(112, 176, 218);
+            a.skyBot = rgb565(202, 232, 224);
+        }
+
+        // Natural blinking every ~3.8 seconds
+        unsigned long blinkPhase = now % 3800UL;
+        a.isBlinking = (blinkPhase > 3620UL && blinkPhase < 3770UL);
+
+        // Occasional gentle glance
+        int glanceSlot = (now / 4500UL) % 5;
+        a.glanceX = (glanceSlot == 1) ? -2 : (glanceSlot == 3 ? 2 : 0);
+
+        a.isDancing = rt.mediaPlaying && !a.isSleeping && !a.isTornado && !a.isWindy;
+        a.danceSwayX = a.isDancing ? (int)(sinf(a.tSec * 6.5f) * 5.0f) : 0;
+
+        // Bounce & breathing
+        if (a.isHappy && !a.isSleeping) {
+            float hop = fabsf(sinf(a.tSec * 9.5f));
+            a.bobY = -(int)(hop * 10.0f);
+            a.squashX = (hop < 0.25f) ? 3 : -1;
+        } else if (a.isDancing) {
+            float beat = fabsf(sinf(a.tSec * 6.5f));
+            a.bobY = -(int)(beat * 7.0f);
+            a.squashX = (beat < 0.25f) ? 2 : -1;
+        } else if (a.isSleeping) {
+            a.bobY = (int)(sinf(a.tSec * 1.4f) * 1.5f);
+            a.squashX = 0;
+        } else {
+            float breath = sinf(a.tSec * 2.6f);
+            a.bobY = (int)(breath * 2.5f);
+            a.squashX = (breath > 0.5f) ? 1 : 0;
+        }
+
+        a.shiverX = (a.isChilly && !a.isSleeping && !a.isHappy && ((now / 120UL) % 14 < 3))
+                        ? (((now / 40UL) % 2 == 0) ? -1 : 1)
+                        : 0;
+        return a;
+    }
+
+    void updateParticles(unsigned long now) {
+        for (int i = 0; i < MAX_HEARTS; i++) {
+            if (!_hearts[i].active) continue;
+            if (now - _hearts[i].bornMs > _hearts[i].lifeMs) {
+                _hearts[i].active = false;
+                continue;
+            }
+            _hearts[i].x += _hearts[i].vx + sinf(now * 0.006f + i) * 0.22f;
+            _hearts[i].y += _hearts[i].vy;
+        }
+    }
+
+    // --- Shared drawing primitives ---
+
+    void drawGradientBg(BandCanvas& c, uint16_t topCol, uint16_t botCol, int maxY) {
+        int yStart = c.oy;
+        int yEnd = min(c.oy + BAND_H, maxY);
+        for (int y = yStart; y < yEnd; y++) {
+            uint8_t t = (uint8_t)((y * 255) / max(1, maxY - 1));
+            c.drawFastHLine(0, y, SCREEN_W, lerp565(topCol, botCol, t));
+        }
+    }
+
+    void drawHeart(BandCanvas& c, int cx, int cy, int r, uint16_t col) {
+        int off = max(2, r - 1);
+        c.fillCircle(cx - off + 1, cy - 1, r - 1, col);
+        c.fillCircle(cx + off - 1, cy - 1, r - 1, col);
+        c.fillTriangle(cx - (r * 2 - 2), cy, cx + (r * 2 - 2), cy, cx, cy + r * 2, col);
+        c.drawPixel(cx - off, cy - 2, rgb565(255, 240, 244)); // tiny shine
+    }
+
+    void drawCloud(BandCanvas& c, int x, int y, int scale, uint16_t col) {
+        c.fillCircle(x, y, 10 * scale / 10, col);
+        c.fillCircle(x + 11 * scale / 10, y - 4 * scale / 10, 12 * scale / 10, col);
+        c.fillCircle(x + 23 * scale / 10, y, 9 * scale / 10, col);
+        c.fillRoundRect(x - 8 * scale / 10, y - 2 * scale / 10, 38 * scale / 10, 12 * scale / 10, 5, col);
+    }
+
+    void drawMiniWeatherIcon(BandCanvas& c, int cx, int cy, WeatherKind wk, bool isNight) {
+        if (wk == WeatherKind::Clear || wk == WeatherKind::Unknown) {
+            if (isNight) {
+                c.fillCircle(cx, cy, 5, rgb565(252, 238, 168));
+                c.fillCircle(cx + 3, cy - 2, 4, rgb565(24, 32, 44));
+            } else {
+                c.fillCircle(cx, cy, 4, rgb565(254, 214, 96));
+                c.drawPixel(cx - 7, cy, rgb565(254, 214, 96));
+                c.drawPixel(cx + 7, cy, rgb565(254, 214, 96));
+                c.drawPixel(cx, cy - 7, rgb565(254, 214, 96));
+                c.drawPixel(cx, cy + 7, rgb565(254, 214, 96));
+            }
+        } else if (wk == WeatherKind::Rain || wk == WeatherKind::Storm) {
+            c.fillCircle(cx - 3, cy - 1, 4, rgb565(186, 206, 224));
+            c.fillCircle(cx + 2, cy - 2, 5, rgb565(202, 218, 234));
+            c.fillRect(cx - 5, cy, 10, 3, rgb565(186, 206, 224));
+            c.drawLine(cx - 3, cy + 5, cx - 4, cy + 8, rgb565(120, 198, 250));
+            c.drawLine(cx + 2, cy + 5, cx + 1, cy + 8, rgb565(120, 198, 250));
+        } else if (wk == WeatherKind::Snow) {
+            c.fillCircle(cx - 2, cy - 1, 4, rgb565(228, 238, 248));
+            c.fillCircle(cx + 3, cy - 1, 4, rgb565(240, 246, 252));
+            c.drawPixel(cx - 3, cy + 6, 0xFFFF);
+            c.drawPixel(cx + 1, cy + 7, 0xFFFF);
+            c.drawPixel(cx + 4, cy + 5, 0xFFFF);
+        } else {
+            // Cloudy / PartlyCloudy
+            if (wk == WeatherKind::PartlyCloudy && !isNight) {
+                c.fillCircle(cx - 4, cy - 3, 4, rgb565(254, 214, 96));
+            }
+            c.fillCircle(cx - 2, cy, 4, rgb565(232, 240, 246));
+            c.fillCircle(cx + 3, cy - 1, 5, rgb565(244, 248, 252));
+            c.fillRect(cx - 4, cy + 1, 10, 3, rgb565(232, 240, 246));
+        }
+    }
+
+    // --- Cozy Cottagecore Mossy Log Home ---
+    void drawLogHome(BandCanvas& c, const ThemePalette& pal, const FrameAnim& anim, unsigned long now) {
+        // Cozy shadow under the log
+        c.fillEllipse(184, 194, 52, 10, pal.mossDark);
+
+        // Chimney on back-left of log home
+        uint16_t chimCol = rgb565(142, 114, 98);
+        uint16_t chimDark = rgb565(106, 84, 72);
+        c.fillRoundRect(148, 92, 18, 28, 3, chimCol);
+        c.fillRoundRect(145, 90, 24, 6, 2, chimDark);
+
+        // Gentle cozy chimney smoke puffs when chilly, rainy, or sleeping
+        if (anim.isSleeping || anim.isChilly || anim.isRainy || anim.isNight) {
+            for (int i = 0; i < 3; i++) {
+                float phase = fmodf(anim.tSec * 0.45f + i * 0.33f, 1.0f);
+                int sx = 157 + (int)(sinf(phase * 5.0f + i) * 5.0f) + (int)(phase * 8.0f);
+                int sy = 86 - (int)(phase * 36.0f);
+                int sr = 3 + (int)(phase * 4.0f);
+                uint16_t smokeCol = anim.isNight ? rgb565(120, 132, 152) : rgb565(236, 234, 228);
+                c.fillCircle(sx, sy, sr, smokeCol);
+            }
+        }
+
+        // Main hollow-log body (warm cottage wood tones)
+        uint16_t barkMain = rgb565(138, 96, 66);
+        uint16_t barkDark = rgb565(102, 68, 46);
+        uint16_t barkLight = rgb565(168, 122, 86);
+        uint16_t woodCut = rgb565(204, 166, 122);
+
+        // Outer rounded log roof/body
+        c.fillRoundRect(128, 112, 104, 82, 26, barkDark);
+        c.fillRoundRect(130, 114, 100, 78, 24, barkMain);
+
+        // Wood-grain highlight streaks on the bark
+        c.drawFastHLine(142, 128, 34, barkLight);
+        c.drawFastHLine(196, 134, 22, barkLight);
+        c.drawFastHLine(136, 158, 18, barkDark);
+        c.drawFastHLine(198, 174, 24, barkDark);
+
+        // Lighter cut-wood front face around doorway
+        c.fillEllipse(178, 156, 38, 36, woodCut);
+        c.drawEllipse(178, 156, 38, 36, barkDark);
+        c.drawEllipse(178, 156, 33, 31, barkLight);
+
+        // Arched wooden doorway
+        int doorX = 178;
+        int doorTopY = 148;
+        uint16_t doorFrame = rgb565(98, 64, 42);
+        uint16_t doorInside = anim.isSleeping ? rgb565(242, 182, 88) : rgb565(56, 38, 30);
+        c.fillCircle(doorX, doorTopY + 12, 21, doorFrame);
+        c.fillRect(doorX - 21, doorTopY + 12, 42, 30, doorFrame);
+        c.fillCircle(doorX, doorTopY + 13, 18, doorInside);
+        c.fillRect(doorX - 18, doorTopY + 13, 36, 28, doorInside);
+
+        // Warm lantern glow halo when asleep
+        if (anim.isSleeping) {
+            c.fillCircle(doorX, doorTopY + 18, 14, rgb565(254, 214, 124));
+        }
+
+        // Round cottage window on the right side of the log
+        int winX = 216, winY = 152;
+        bool warmLight = anim.isNight || anim.isDusk || anim.isSleeping;
+        uint16_t winGlow = warmLight ? rgb565(254, 214, 114) : rgb565(172, 210, 226);
+        c.fillCircle(winX, winY, 11, doorFrame);
+        c.fillCircle(winX, winY, 8, winGlow);
+        c.drawFastVLine(winX, winY - 8, 16, doorFrame);
+        c.drawFastHLine(winX - 8, winY, 16, doorFrame);
+
+        // Lush scalloped green moss draped across top of log home!
+        c.fillRoundRect(130, 108, 100, 16, 8, pal.mossDark);
+        c.fillCircle(138, 118, 10, pal.mossLight);
+        c.fillCircle(154, 114, 12, pal.mossLight);
+        c.fillCircle(172, 112, 13, pal.mossLight);
+        c.fillCircle(192, 114, 12, pal.mossLight);
+        c.fillCircle(210, 117, 11, pal.mossLight);
+        c.fillCircle(223, 121, 8, pal.mossLight);
+        // Cute hanging moss scallops
+        c.fillCircle(146, 124, 6, pal.mossLight);
+        c.fillCircle(182, 121, 6, pal.mossLight);
+        c.fillCircle(206, 124, 5, pal.mossLight);
+
+        // Two tiny decorative mushrooms on the mossy roof!
+        c.fillRect(195, 101, 4, 8, pal.stemMain);
+        c.fillEllipse(197, 101, 7, 5, pal.capMain);
+        c.drawPixel(195, 100, pal.capSpot);
+        c.drawPixel(199, 101, pal.capSpot);
+
+        c.fillRect(208, 105, 3, 6, pal.stemMain);
+        c.fillEllipse(209, 105, 5, 4, pal.capHighlight);
+        c.drawPixel(209, 104, pal.capSpot);
+
+        // If Sprout is asleep, draw Sprout cozily tucked right inside the log doorway!
+        if (anim.isSleeping) {
+            drawSleepingSproutInDoor(c, doorX, doorTopY + 26, pal, anim, now);
+        }
+
+        // Little wooden doorstep
+        c.fillRoundRect(doorX - 18, 189, 36, 5, 2, rgb565(168, 132, 96));
+    }
+
+    void drawSleepingSproutInDoor(BandCanvas& c, int cx, int cy, const ThemePalette& pal, const FrameAnim& anim, unsigned long now) {
+        int by = cy + anim.bobY;
+        // Cozy stem/face peeking up
+        c.fillRoundRect(cx - 12, by - 4, 24, 18, 8, pal.stemMain);
+
+        // Sprout's cozy mushroom cap tilted gently
+        c.fillEllipse(cx, by - 10, 19, 12, pal.capDark);
+        c.fillEllipse(cx, by - 12, 18, 11, pal.capMain);
+        c.fillCircle(cx - 7, by - 14, 3, pal.capSpot);
+        c.fillCircle(cx + 6, by - 15, 3, pal.capSpot);
+        c.fillCircle(cx + 1, by - 19, 2, pal.capSpot);
+
+        // Peaceful closed sleeping eyes (u  u)
+        c.drawLine(cx - 7, by + 1, cx - 3, by + 1, pal.eyeDark);
+        c.drawLine(cx - 6, by + 2, cx - 4, by + 2, pal.eyeDark);
+        c.drawLine(cx + 3, by + 1, cx + 7, by + 1, pal.eyeDark);
+        c.drawLine(cx + 4, by + 2, cx + 6, by + 2, pal.eyeDark);
+
+        // Rosy cheeks (extra warm if recently petted while sleeping!)
+        c.fillEllipse(cx - 9, by + 4, 3, 2, pal.blush);
+        c.fillEllipse(cx + 9, by + 4, 3, 2, pal.blush);
+
+        // Cute little leaf blanket tucked over Sprout!
+        c.fillRoundRect(cx - 17, by + 6, 34, 12, 6, pal.mossLight);
+        c.drawLine(cx - 12, by + 11, cx + 12, by + 11, pal.mossDark);
+
+        // Floating animated "z  Z" bubbles!
+        c.s.setTextDatum(MC_DATUM);
+        c.s.setTextColor(rgb565(242, 236, 206));
+        for (int i = 0; i < 2; i++) {
+            float p = fmodf(anim.tSec * 0.45f + i * 0.5f, 1.0f);
+            int zx = cx + 10 + (int)(p * 14.0f) + (int)(sinf(p * 6.0f) * 3.0f);
+            int zy = by - 22 - (int)(p * 28.0f);
+            c.drawString((i == 0) ? "z" : "Z", zx, zy, (i == 0) ? 2 : 2);
+        }
+    }
+
+    // --- Swirling Background Tornado Funnel ---
+    void drawTornadoFunnel(BandCanvas& c, const FrameAnim& anim) {
+        int baseX = 114 + (int)(sinf(anim.tSec * 1.6f) * 14.0f);
+        uint16_t funDark = rgb565(64, 78, 76);
+        uint16_t funMid = rgb565(102, 118, 114);
+        uint16_t funHi = rgb565(146, 162, 156);
+
+        for (int i = 0; i < 11; i++) {
+            float frac = i / 10.0f;
+            int y = 50 + i * 10;
+            int wobble = (int)(sinf(anim.tSec * 7.5f - i * 0.65f) * (3.0f + frac * 7.0f));
+            int rx = (int)(32.0f * (1.0f - frac * 0.80f));
+            int cx = baseX + wobble;
+            c.fillEllipse(cx, y, rx, 5, (i % 2 == 0) ? funDark : funMid);
+            if (rx > 8) {
+                int sw = (int)(sinf(anim.tSec * 11.0f + i) * (rx * 0.45f));
+                c.drawFastHLine(cx + sw - rx / 3, y, rx / 2, funHi);
+            }
+        }
+        int dustX = baseX + (int)(sinf(anim.tSec * 7.5f - 6.5f) * 9.0f);
+        c.fillEllipse(dustX - 10, 154, 14, 6, funMid);
+        c.fillEllipse(dustX + 10, 155, 13, 5, funDark);
+        c.fillEllipse(dustX, 152, 12, 5, funHi);
+
+        for (int i = 0; i < 6; i++) {
+            float ang = anim.tSec * 5.2f + i * 1.15f;
+            float hFrac = (i % 3) * 0.3f + 0.2f;
+            int orbitR = (int)(26.0f - hFrac * 10.0f);
+            int lx = baseX + (int)(cosf(ang) * orbitR);
+            int ly = 68 + (int)(hFrac * 78.0f) + (int)(sinf(ang) * 4.0f);
+            c.fillEllipse(lx, ly, 3, 2, (i % 2 == 0) ? rgb565(94, 156, 84) : rgb565(132, 108, 82));
+        }
+    }
+
+    // --- Dramatic Jagged Lightning Bolt ---
+    void drawLightningBolt(BandCanvas& c, int topX, int topY) {
+        uint16_t glow = rgb565(255, 240, 150);
+        uint16_t core = rgb565(255, 255, 236);
+        int pts[6][2] = {
+            {topX, topY},
+            {topX - 12, topY + 28},
+            {topX + 4, topY + 34},
+            {topX - 16, topY + 72},
+            {topX - 2, topY + 76},
+            {topX - 20, topY + 112}
+        };
+        for (int i = 0; i < 5; i++) {
+            for (int dx = -2; dx <= 2; dx++) {
+                c.drawLine(pts[i][0] + dx, pts[i][1], pts[i + 1][0] + dx, pts[i + 1][1], glow);
+            }
+            c.drawLine(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], core);
+            c.drawLine(pts[i][0] + 1, pts[i][1], pts[i + 1][0] + 1, pts[i + 1][1], core);
+        }
+        c.drawLine(pts[2][0], pts[2][1], pts[2][0] + 14, pts[2][1] + 24, glow);
+        c.drawLine(pts[2][0] + 1, pts[2][1], pts[2][0] + 15, pts[2][1] + 24, core);
+    }
+
+    // --- Scaled Silly Sprout (used during Windy fly-away & waddle-run-back skit!) ---
+    void drawSproutScaled(BandCanvas& c, int cx, int cy, float sc, const ThemePalette& pal, bool panicked, bool running, float tSec) {
+        auto S = [sc](float v) -> int { return max(1, (int)roundf(v * sc)); };
+        int x = cx;
+        int y = cy;
+
+        if (!panicked) {
+            c.fillEllipse(x, y + S(32), S(24), S(6), pal.mossDark);
+        }
+
+        int kick = (int)(sinf(tSec * (running ? 26.0f : 20.0f)) * S(5));
+        c.fillEllipse(x - S(10), y + S(29) + kick, S(6), S(4), pal.stemShadow);
+        c.fillEllipse(x + S(10), y + S(29) - kick, S(6), S(4), pal.stemShadow);
+
+        int sw = S(42), sh = S(38);
+        c.fillRoundRect(x - sw / 2, y - S(14), sw, sh, S(15), pal.stemMain);
+
+        int armY = panicked ? (y - S(6) + kick) : (y + S(8) - kick / 2);
+        c.fillCircle(x - sw / 2 - S(2), armY, S(5), pal.stemMain);
+        c.fillCircle(x + sw / 2 + S(2), panicked ? (y - S(6) - kick) : (y + S(8) + kick / 2), S(5), pal.stemMain);
+
+        int capTilt = panicked ? S(4) : (running ? -S(3) : 0);
+        int capY = y - S(28);
+        c.fillEllipse(x + capTilt, capY + S(3), S(44), S(24), pal.capDark);
+        c.fillEllipse(x + capTilt, capY, S(43), S(23), pal.capMain);
+        c.fillEllipse(x + capTilt - S(19), capY - S(2), S(7), S(5), pal.capSpot);
+        c.fillEllipse(x + capTilt + S(18), capY - S(3), S(8), S(6), pal.capSpot);
+        c.fillEllipse(x + capTilt, capY - S(13), S(8), S(5), pal.capSpot);
+
+        int fy = y + S(4);
+        int ex = S(8);
+        c.fillEllipse(x - S(14), fy + S(5), S(4), S(2), pal.blush);
+        c.fillEllipse(x + S(14), fy + S(5), S(4), S(2), pal.blush);
+
+        if (panicked) {
+            c.drawLine(x - ex - S(3), fy - S(3), x - ex + S(2), fy, pal.eyeDark);
+            c.drawLine(x - ex + S(2), fy, x - ex - S(3), fy + S(3), pal.eyeDark);
+            c.drawLine(x + ex + S(3), fy - S(3), x + ex - S(2), fy, pal.eyeDark);
+            c.drawLine(x + ex - S(2), fy, x + ex + S(3), fy + S(3), pal.eyeDark);
+            c.drawCircle(x, fy + S(7), max(2, S(3)), pal.eyeDark);
+        } else {
+            int er = max(2, S(4));
+            c.fillCircle(x - ex, fy, er, pal.eyeDark);
+            c.fillCircle(x + ex, fy, er, pal.eyeDark);
+            c.drawPixel(x - ex - 1, fy - 1, 0xFFFF);
+            c.drawPixel(x + ex - 1, fy - 1, 0xFFFF);
+            c.drawFastHLine(x - S(3), fy + S(7), S(6), pal.eyeDark);
+        }
+    }
+
+    // --- Cute Accessories & Seasonal Hats on Sprout's Cap ---
+    void drawAccessory(BandCanvas& c, int x, int capY, AccessoryPref acc, const ThemePalette& pal, float tSec) {
+        if (acc == AccessoryPref::None) return;
+
+        if (acc == AccessoryPref::Leaf) {
+            // Adorable bouncing sprout stem & two bright green leaves on top of cap!
+            int wiggle = (int)(sinf(tSec * 3.5f) * 2.0f);
+            int topY = capY - 24;
+            c.drawLine(x, topY + 3, x + wiggle, topY - 12, rgb565(82, 148, 72));
+            c.drawLine(x + 1, topY + 3, x + 1 + wiggle, topY - 12, rgb565(82, 148, 72));
+            c.fillEllipse(x - 7 + wiggle, topY - 11, 7, 4, rgb565(122, 198, 96));
+            c.fillEllipse(x + 8 + wiggle, topY - 13, 8, 4, rgb565(142, 214, 108));
+        } else if (acc == AccessoryPref::Flower) {
+            // Pastel cottagecore flower crown curving across Sprout's cap!
+            int fy = capY - 16;
+            c.drawLine(x - 24, fy + 5, x + 24, fy + 5, rgb565(94, 158, 86));
+            c.drawLine(x - 24, fy + 6, x + 24, fy + 6, rgb565(74, 128, 68));
+            static const int fxs[4] = {-18, -6, 6, 18};
+            static const int fys[4] = {4, 1, 1, 4};
+            uint16_t cols[4] = {
+                rgb565(254, 192, 210), rgb565(254, 232, 134),
+                rgb565(212, 186, 250), rgb565(255, 246, 232)
+            };
+            for (int i = 0; i < 4; i++) {
+                int px = x + fxs[i], py = fy + fys[i];
+                c.fillCircle(px - 3, py, 3, cols[i]);
+                c.fillCircle(px + 3, py, 3, cols[i]);
+                c.fillCircle(px, py - 3, 3, cols[i]);
+                c.fillCircle(px, py + 3, 3, cols[i]);
+                c.fillCircle(px, py, 2, rgb565(248, 196, 76));
+            }
+        } else if (acc == AccessoryPref::Bow) {
+            // Sweet kawaii ribbon bow perched jauntily on the right side of the cap
+            int bx = x + 20, by = capY - 17;
+            uint16_t bowCol = rgb565(252, 224, 132);
+            uint16_t bowDark = rgb565(222, 178, 76);
+            c.fillEllipse(bx - 8, by - 1, 8, 5, bowDark);
+            c.fillEllipse(bx + 8, by + 2, 8, 5, bowDark);
+            c.fillEllipse(bx - 8, by - 2, 7, 4, bowCol);
+            c.fillEllipse(bx + 8, by + 1, 7, 4, bowCol);
+            c.fillCircle(bx, by, 4, bowDark);
+            c.fillCircle(bx, by, 3, rgb565(255, 242, 184));
+        } else if (acc == AccessoryPref::Witch) {
+            // Cozy little plum-charcoal witch hat with golden band & buckle!
+            int wy = capY - 17;
+            uint16_t hatDark = rgb565(56, 42, 74);
+            uint16_t hatMid = rgb565(78, 58, 102);
+            c.fillEllipse(x, wy + 2, 34, 7, hatDark);
+            c.fillTriangle(x - 20, wy + 1, x + 20, wy + 1, x + 4, wy - 30, hatMid);
+            c.fillTriangle(x + 4, wy - 30, x + 15, wy - 24, x + 8, wy - 16, hatDark);
+            // Gold band & tiny buckle
+            c.fillRect(x - 16, wy - 4, 32, 4, rgb565(238, 194, 82));
+            c.drawRect(x - 4, wy - 5, 8, 6, rgb565(255, 236, 152));
+        } else if (acc == AccessoryPref::Beanie) {
+            // Cozy winter knit beanie / festive Santa cap with cream cuff & bouncy pom-pom!
+            int by = capY - 17;
+            uint16_t knit = rgb565(198, 56, 62);
+            uint16_t knitHi = rgb565(228, 86, 92);
+            uint16_t fluff = rgb565(254, 248, 238);
+            c.fillTriangle(x - 22, by, x + 20, by, x + 6, by - 25, knit);
+            c.fillCircle(x, by - 8, 16, knit);
+            c.fillCircle(x - 4, by - 12, 9, knitHi);
+            // Fluffy cream trim cuff
+            c.fillRoundRect(x - 25, by - 3, 50, 9, 5, fluff);
+            // Cute drooping pom-pom!
+            int pomX = x + 16 + (int)(sinf(tSec * 2.6f) * 1.5f);
+            c.fillCircle(pomX, by - 21, 6, fluff);
+        }
+    }
+
+    void drawMusicNote(BandCanvas& c, int cx, int cy, uint16_t col) {
+        c.fillEllipse(cx, cy + 4, 3, 2, col);
+        c.drawFastVLine(cx + 2, cy - 5, 9, col);
+        c.drawFastVLine(cx + 3, cy - 5, 9, col);
+        c.drawLine(cx + 3, cy - 5, cx + 7, cy - 3, col);
+        c.drawLine(cx + 3, cy - 4, cx + 7, cy - 2, col);
+    }
+
+    // --- Sprout the Kawaii Mushroom Sprite (Awake in Meadow) ---
+    void drawSproutAwake(BandCanvas& c, int cx, int baseY, const ThemePalette& pal, const FrameAnim& anim, const SproutRuntime& rt, bool mini = false) {
+        if (mini) {
+            // Compact mini Sprout for Clock Mode
+            int x = cx + anim.shiverX + anim.danceSwayX;
+            int y = baseY + anim.bobY;
+            c.fillEllipse(x, baseY + 12, 16, 4, pal.mossDark);
+            // Stem
+            c.fillRoundRect(x - 11, y - 8, 22, 20, 8, pal.stemMain);
+            // Feet
+            bool beatSide = sinf(anim.tSec * 6.5f) > 0.0f;
+            int mLiftL = anim.isDancing ? (beatSide ? -2 : 0) : 0;
+            int mLiftR = anim.isDancing ? (beatSide ? 0 : -2) : 0;
+            c.fillCircle(x - 6, y + 11 + mLiftL, 3, pal.stemShadow);
+            c.fillCircle(x + 6, y + 11 + mLiftR, 3, pal.stemShadow);
+            // Cap
+            int mCapX = x + (anim.isDancing ? (anim.danceSwayX / 2) : 0);
+            c.fillEllipse(mCapX, y - 13, 22, 14, pal.capDark);
+            c.fillEllipse(mCapX, y - 15, 21, 13, pal.capMain);
+            c.fillCircle(mCapX - 9, y - 17, 3, pal.capSpot);
+            c.fillCircle(mCapX + 8, y - 18, 3, pal.capSpot);
+            c.fillCircle(mCapX, y - 22, 2, pal.capSpot);
+            if (anim.isDancing) {
+                uint16_t nCols[2] = {rgb565(254, 216, 118), rgb565(248, 134, 168)};
+                for (int i = 0; i < 2; i++) {
+                    float p = fmodf(anim.tSec * 0.85f + i * 0.5f, 1.0f);
+                    int nx = cx + (i == 0 ? -28 : 24) + (int)(sinf(anim.tSec * 4.0f + i * 2.0f) * 4.0f);
+                    int ny = baseY - 12 - (int)(p * 22.0f);
+                    drawMusicNote(c, nx, ny, nCols[i]);
+                }
+            }
+            // Face
+            if (anim.isSleeping) {
+                c.drawFastHLine(x - 7, y - 1, 4, pal.eyeDark);
+                c.drawFastHLine(x + 3, y - 1, 4, pal.eyeDark);
+                c.s.setTextDatum(MC_DATUM);
+                c.s.setTextColor(pal.clockSubtext);
+                c.drawString("z", x + 18, y - 22 - (int)(fmodf(anim.tSec * 8.0f, 10.0f)), 2);
+            } else if (anim.isHappy) {
+                c.drawLine(x - 7, y, x - 5, y - 2, pal.eyeDark);
+                c.drawLine(x - 5, y - 2, x - 3, y, pal.eyeDark);
+                c.drawLine(x + 3, y, x + 5, y - 2, pal.eyeDark);
+                c.drawLine(x + 5, y - 2, x + 7, y, pal.eyeDark);
+            } else if (anim.isBlinking) {
+                c.drawFastHLine(x - 7, y - 1, 4, pal.eyeDark);
+                c.drawFastHLine(x + 3, y - 1, 4, pal.eyeDark);
+            } else {
+                c.fillCircle(x - 5, y - 1, 2, pal.eyeDark);
+                c.fillCircle(x + 5, y - 1, 2, pal.eyeDark);
+                c.drawPixel(x - 6, y - 2, 0xFFFF);
+                c.drawPixel(x + 4, y - 2, 0xFFFF);
+            }
+            c.fillEllipse(x - 8, y + 2, 2, 1, pal.blush);
+            c.fillEllipse(x + 8, y + 2, 2, 1, pal.blush);
+            c.drawFastHLine(x - 1, y + 3, 3, pal.eyeDark);
+            return;
+        }
+
+        // Full-size kawaii Sprout!
+        int x = cx + anim.shiverX + anim.danceSwayX;
+        int y = baseY + anim.bobY;
+        int sx = anim.squashX;
+
+        // Ground shadow on meadow
+        c.fillEllipse(cx, baseY + 34, 28 - abs(anim.bobY) / 2, 7, pal.mossDark);
+
+        // Tiny stubby feet
+        int footLiftL = anim.isHappy ? -3 : 0;
+        int footLiftR = anim.isHappy ? -2 : 0;
+        if (anim.isDancing) {
+            bool beatSide = sinf(anim.tSec * 6.5f) > 0.0f;
+            footLiftL = beatSide ? -4 : 0;
+            footLiftR = beatSide ? 0 : -4;
+        }
+        c.fillEllipse(x - 11, y + 30 + footLiftL, 7, 5, pal.stemShadow);
+        c.fillEllipse(x + 11, y + 30 + footLiftR, 7, 5, pal.stemShadow);
+
+        // Plump kawaii cream stem body
+        c.fillRoundRect(x - 24 - sx, y - 12, 48 + sx * 2, 42, 18, pal.stemShadow);
+        c.fillRoundRect(x - 22 - sx, y - 14, 44 + sx * 2, 39, 17, pal.stemMain);
+
+        // Little stubby kawaii arms!
+        if (anim.isTornado) {
+            // Holding onto mushroom cap so it doesn't blow away!
+            c.fillCircle(x - 24 - sx, y - 10, 6, pal.stemMain);
+            c.fillCircle(x + 24 + sx, y - 10, 6, pal.stemMain);
+        } else if (anim.isHappy) {
+            // Both arms raised cheerfully!
+            c.fillCircle(x - 26 - sx, y + 2, 6, pal.stemMain);
+            c.fillCircle(x + 26 + sx, y + 2, 6, pal.stemMain);
+        } else if (anim.hasBubble && rt.bubbleKind == BubbleKind::Hydrate) {
+            // Right arm holding a sparkling water drop!
+            c.fillCircle(x - 24 - sx, y + 12, 5, pal.stemMain);
+            c.fillCircle(x + 27 + sx, y + 6, 6, pal.stemMain);
+            // Cute water droplet
+            int dx = x + 34, dy = y - 2;
+            c.fillCircle(dx, dy + 3, 6, rgb565(92, 194, 248));
+            c.fillTriangle(dx - 5, dy + 1, dx + 5, dy + 1, dx, dy - 8, rgb565(92, 194, 248));
+            c.fillCircle(dx - 2, dy + 2, 2, rgb565(214, 244, 255));
+        } else if (anim.isDancing) {
+            // Groovy alternating arm waves to the beat!
+            int wave = (int)(sinf(anim.tSec * 6.5f) * 8.0f);
+            c.fillCircle(x - 26 - sx, y + 6 - wave, 6, pal.stemMain);
+            c.fillCircle(x + 26 + sx, y + 6 + wave, 6, pal.stemMain);
+        } else {
+            // Cozy resting arms
+            c.fillCircle(x - 24 - sx, y + 12, 5, pal.stemMain);
+            c.fillCircle(x + 24 + sx, y + 12, 5, pal.stemMain);
+        }
+
+        // Cozy knit scarf when chilly or snowy!
+        if (anim.isChilly) {
+            c.fillRoundRect(x - 23 - sx, y + 14, 46 + sx * 2, 8, 4, pal.scarfA);
+            for (int rx = x - 16; rx <= x + 16; rx += 8) {
+                c.fillRect(rx, y + 14, 3, 8, pal.scarfB);
+            }
+            // Dangling scarf tail
+            c.fillRoundRect(x + 8, y + 18, 9, 14, 3, pal.scarfA);
+            c.fillRect(x + 8, y + 24, 9, 3, pal.scarfB);
+        }
+
+        // Cap underside gills (soft cream-beige)
+        int capX = x + (anim.isDancing ? (anim.danceSwayX / 2) : 0);
+        c.fillEllipse(capX, y - 20, 41 + sx, 11, pal.capUnder);
+
+        // Big kawaii mushroom cap dome! (lifted cleanly above Sprout's eyes)
+        int capY = y - 31;
+        c.fillEllipse(capX, capY + 4, 46 + sx, 26, pal.capDark);
+        c.fillEllipse(capX, capY, 45 + sx, 25, pal.capMain);
+        // Top soft highlight
+        c.fillEllipse(capX - 8, capY - 11, 24, 9, pal.capHighlight);
+
+        // Cute cream toadstool spots!
+        c.fillEllipse(capX - 22, capY - 2, 8, 6, pal.capSpot);
+        c.fillEllipse(capX + 20, capY - 4, 9, 7, pal.capSpot);
+        c.fillEllipse(capX - 2, capY - 14, 10, 6, pal.capSpot);
+        c.fillCircle(capX + 31, capY + 6, 4, pal.capSpot);
+        c.fillCircle(capX - 32, capY + 7, 4, pal.capSpot);
+
+        // Seasonal / Custom Accessory perched atop Sprout's cap!
+        if (!anim.isRainy) {
+            drawAccessory(c, capX, capY, anim.activeAcc, pal, anim.tSec);
+        }
+
+        // Expressive Kawaii Face!
+        int faceY = y + 4;
+        int gx = anim.glanceX;
+
+        // Rosy blush cheeks
+        c.fillEllipse(x - 16, faceY + 7, 5, 3, pal.blush);
+        c.fillEllipse(x + 16, faceY + 7, 5, 3, pal.blush);
+
+        if (anim.isTornado || anim.lightningActive) {
+            // Cute startled wide O_O eyes during tornado or lightning strike!
+            c.fillCircle(x - 9, faceY, 6, 0xFFFF);
+            c.fillCircle(x + 9, faceY, 6, 0xFFFF);
+            c.drawCircle(x - 9, faceY, 6, pal.eyeDark);
+            c.drawCircle(x + 9, faceY, 6, pal.eyeDark);
+            c.fillCircle(x - 8, faceY, 3, pal.eyeDark);
+            c.fillCircle(x + 10, faceY, 3, pal.eyeDark);
+            c.drawPixel(x - 10, faceY - 2, 0xFFFF);
+            c.drawPixel(x + 8, faceY - 2, 0xFFFF);
+            c.drawCircle(x, faceY + 9, 3, pal.eyeDark);
+        } else if (anim.isHappy) {
+            // Joyful ^  ^ eyes
+            for (int t = 0; t < 2; t++) {
+                c.drawLine(x - 14, faceY + 2 + t, x - 9, faceY - 4 + t, pal.eyeDark);
+                c.drawLine(x - 9, faceY - 4 + t, x - 4, faceY + 2 + t, pal.eyeDark);
+                c.drawLine(x + 4, faceY + 2 + t, x + 9, faceY - 4 + t, pal.eyeDark);
+                c.drawLine(x + 9, faceY - 4 + t, x + 14, faceY + 2 + t, pal.eyeDark);
+            }
+            // Big happy open smile
+            c.fillCircle(x, faceY + 8, 4, pal.blush);
+            c.drawCircle(x, faceY + 8, 4, pal.eyeDark);
+            c.fillRect(x - 5, faceY + 3, 11, 5, pal.stemMain);
+            c.drawFastHLine(x - 4, faceY + 7, 9, pal.eyeDark);
+        } else if (anim.isSunnyWarm) {
+            // Cool kawaii round sunglasses!
+            uint16_t lens = rgb565(36, 36, 44);
+            uint16_t frame = rgb565(250, 214, 96);
+            c.fillCircle(x - 9, faceY, 7, frame);
+            c.fillCircle(x + 9, faceY, 7, frame);
+            c.fillCircle(x - 9, faceY, 5, lens);
+            c.fillCircle(x + 9, faceY, 5, lens);
+            c.drawFastHLine(x - 3, faceY - 1, 7, frame);
+            c.drawFastHLine(x - 3, faceY, 7, frame);
+            // Lens shine
+            c.drawLine(x - 12, faceY - 2, x - 9, faceY - 4, 0xFFFF);
+            c.drawLine(x + 6, faceY - 2, x + 9, faceY - 4, 0xFFFF);
+            // Confident sweet smile
+            c.drawLine(x - 4, faceY + 9, x, faceY + 11, pal.eyeDark);
+            c.drawLine(x, faceY + 11, x + 4, faceY + 9, pal.eyeDark);
+        } else {
+            // Classic big glossy kawaii eyes
+            if (anim.isBlinking) {
+                c.drawFastHLine(x - 14, faceY, 9, pal.eyeDark);
+                c.drawFastHLine(x - 13, faceY + 1, 7, pal.eyeDark);
+                c.drawFastHLine(x + 5, faceY, 9, pal.eyeDark);
+                c.drawFastHLine(x + 6, faceY + 1, 7, pal.eyeDark);
+            } else {
+                c.fillCircle(x - 9 + gx, faceY, 5, pal.eyeDark);
+                c.fillCircle(x + 9 + gx, faceY, 5, pal.eyeDark);
+                // Glossy white catchlights
+                c.fillCircle(x - 11 + gx, faceY - 2, 1, 0xFFFF);
+                c.fillCircle(x + 7 + gx, faceY - 2, 1, 0xFFFF);
+                c.drawPixel(x - 7 + gx, faceY + 2, 0xFFFF);
+                c.drawPixel(x + 11 + gx, faceY + 2, 0xFFFF);
+            }
+            // Sweet tiny "w" smile
+            c.drawPixel(x - 3, faceY + 8, pal.eyeDark);
+            c.drawPixel(x - 2, faceY + 9, pal.eyeDark);
+            c.drawPixel(x - 1, faceY + 9, pal.eyeDark);
+            c.drawPixel(x, faceY + 8, pal.eyeDark);
+            c.drawPixel(x + 1, faceY + 9, pal.eyeDark);
+            c.drawPixel(x + 2, faceY + 9, pal.eyeDark);
+            c.drawPixel(x + 3, faceY + 8, pal.eyeDark);
+
+            // Cute tiny wire-rimmed reading glasses during Focus Timer!
+            if (anim.isFocusing) {
+                uint16_t rim = rgb565(222, 178, 86);
+                c.drawCircle(x - 9, faceY, 7, rim);
+                c.drawCircle(x + 9, faceY, 7, rim);
+                c.drawFastHLine(x - 2, faceY, 5, rim);
+            }
+        }
+
+        // Cute green forest leaf umbrella when rainy!
+        if (anim.isRainy) {
+            int ux = x - 26;
+            int uy = y - 64;
+            // Wooden twig handle held by left hand
+            c.drawLine(x - 24, y + 10, ux + 10, uy + 4, rgb565(126, 86, 52));
+            c.drawLine(x - 23, y + 10, ux + 11, uy + 4, rgb565(126, 86, 52));
+            // Big lush green umbrella leaf sheltering Sprout
+            c.fillEllipse(x - 6, uy + 2, 34, 12, rgb565(64, 136, 72));
+            c.fillEllipse(x - 6, uy, 32, 10, rgb565(98, 178, 96));
+            c.drawLine(x - 34, uy + 1, x + 22, uy - 1, rgb565(146, 212, 134));
+        }
+    }
+
+    // --- Speech Bubble / Hydration Overlay ---
+    void drawSpeechBubble(BandCanvas& c, const SproutRuntime& rt, const ThemePalette& pal) {
+        uint16_t bg = rgb565(254, 248, 236);
+        uint16_t border = rgb565(132, 106, 84);
+        uint16_t txtCol = rgb565(52, 40, 34);
+
+        c.fillRoundRect(10, 8, 220, 48, 12, bg);
+        c.drawRoundRect(10, 8, 220, 48, 12, border);
+        c.drawRoundRect(11, 9, 218, 46, 11, border);
+        // Speech tail pointing down toward Sprout
+        c.fillTriangle(72, 55, 86, 55, 78, 65, bg);
+        c.drawLine(72, 56, 78, 65, border);
+        c.drawLine(86, 56, 78, 65, border);
+
+        int textStartX = 20;
+        if (rt.bubbleKind == BubbleKind::Hydrate) {
+            c.fillCircle(26, 34, 6, rgb565(88, 190, 248));
+            c.fillTriangle(21, 32, 31, 32, 26, 22, rgb565(88, 190, 248));
+            c.fillCircle(24, 33, 2, rgb565(222, 246, 255));
+            textStartX = 40;
+        } else if (rt.bubbleKind == BubbleKind::Stretch) {
+            c.fillCircle(26, 32, 6, pal.mossLight);
+            c.fillCircle(26, 32, 3, rgb565(254, 236, 146));
+            textStartX = 40;
+        } else if (rt.bubbleKind == BubbleKind::Love) {
+            drawHeart(c, 26, 30, 4, pal.heartColor);
+            textStartX = 40;
+        }
+
+        // Clean 2-line word wrap
+        String full(rt.bubbleText);
+        int maxChars = (textStartX > 30) ? 23 : 27;
+        String line1 = full;
+        String line2 = "";
+        if ((int)full.length() > maxChars) {
+            int split = full.lastIndexOf(' ', maxChars);
+            if (split <= 0) split = maxChars;
+            line1 = full.substring(0, split);
+            line2 = full.substring(split);
+            line2.trim();
+            if ((int)line2.length() > maxChars) {
+                line2 = line2.substring(0, maxChars - 2) + "..";
+            }
+        }
+
+        c.s.setTextDatum(ML_DATUM);
+        c.s.setTextColor(txtCol);
+        if (line2.length() == 0) {
+            c.drawString(line1.c_str(), textStartX, 32, 2);
+        } else {
+            c.drawString(line1.c_str(), textStartX, 23, 2);
+            c.drawString(line2.c_str(), textStartX, 41, 2);
+        }
+    }
+
+    // --- SCENE 1: Sprout's Cozy Cottagecore Log-Home Scene ---
+    void drawPetScene(BandCanvas& c, const SproutConfig& cfg, const SproutRuntime& rt, const ThemePalette& pal, const FrameAnim& anim, unsigned long now) {
+        // 1. Sky gradient
+        drawGradientBg(c, anim.skyTop, anim.skyBot, 168);
+
+        // 2. Sky celestial bodies / storm clouds / lightning
+        if (anim.isTornado || anim.isStormy) {
+            uint16_t darkCloud = anim.lightningActive ? rgb565(178, 188, 206) : rgb565(56, 66, 82);
+            uint16_t midCloud = anim.lightningActive ? rgb565(204, 214, 232) : rgb565(76, 88, 102);
+            int d1 = (int)fmodf(anim.tSec * 12.0f, 290.0f) - 40;
+            drawCloud(c, 18, 36, 13, darkCloud);
+            drawCloud(c, 84, 32, 14, midCloud);
+            drawCloud(c, 152, 36, 13, darkCloud);
+            drawCloud(c, d1, 52, 10, midCloud);
+            if (anim.lightningActive) {
+                drawLightningBolt(c, 118, 46);
+            }
+        } else if (anim.isNight) {
+            // Twinkling little stars
+            static const int sx[9] = {24, 52, 92, 128, 164, 208, 38, 148, 222};
+            static const int sy[9] = {24, 48, 20, 38, 26, 44, 76, 62, 74};
+            for (int i = 0; i < 9; i++) {
+                bool bright = ((now / 320UL + i * 3) % 5) != 0;
+                uint16_t scol = bright ? rgb565(254, 246, 204) : rgb565(132, 146, 178);
+                c.drawPixel(sx[i], sy[i], scol);
+                if (bright && (i % 2 == 0)) {
+                    c.drawPixel(sx[i] - 1, sy[i], scol);
+                    c.drawPixel(sx[i] + 1, sy[i], scol);
+                    c.drawPixel(sx[i], sy[i] - 1, scol);
+                    c.drawPixel(sx[i], sy[i] + 1, scol);
+                }
+            }
+            // Warm crescent moon (top-left)
+            if (!anim.hasBubble) {
+                c.fillCircle(42, 42, 14, rgb565(254, 242, 184));
+                c.fillCircle(49, 38, 12, lerp565(anim.skyTop, anim.skyBot, 58));
+            }
+        } else {
+            // Sun during clear/morning/afternoon/dusk
+            if (!anim.isRainy && !anim.isSnowy && !anim.hasBubble) {
+                int sunY = anim.isDusk ? 72 : (anim.isMorning ? 56 : 42);
+                uint16_t sunHalo = anim.isDusk ? rgb565(252, 188, 134) : rgb565(254, 236, 166);
+                uint16_t sunCore = anim.isDusk ? rgb565(254, 152, 96) : rgb565(255, 224, 112);
+                c.fillCircle(46, sunY, 17, sunHalo);
+                c.fillCircle(46, sunY, 12, sunCore);
+            }
+            // Soft drifting clouds
+            int drift1 = (int)fmodf(anim.tSec * 6.0f, 290.0f) - 40;
+            int drift2 = (int)fmodf(anim.tSec * 4.2f + 130.0f, 290.0f) - 40;
+            uint16_t cloudCol = anim.isRainy ? rgb565(174, 188, 198) : rgb565(250, 248, 242);
+            if (!anim.hasBubble) {
+                drawCloud(c, drift1, 44, 10, cloudCol);
+                drawCloud(c, drift2, 68, 8, cloudCol);
+            }
+        }
+
+        // 3. Distant soft woodland pine silhouettes
+        uint16_t treeCol = anim.isNight ? rgb565(32, 54, 48) : lerp565(pal.hillBack, anim.skyBot, 70);
+        c.fillTriangle(12, 156, 30, 112, 48, 156, treeCol);
+        c.fillTriangle(46, 158, 68, 120, 90, 158, treeCol);
+        c.fillTriangle(94, 156, 114, 118, 134, 156, treeCol);
+
+        // 4. Rolling cottagecore meadow hills
+        uint16_t hb = (anim.isNight || anim.isStormy || anim.isTornado) ? lerp565(pal.hillBack, rgb565(14, 22, 32), 115) : pal.hillBack;
+        uint16_t hf = (anim.isNight || anim.isStormy || anim.isTornado) ? lerp565(pal.hillFront, rgb565(14, 22, 32), 115) : pal.hillFront;
+        c.fillEllipse(65, 190, 110, 48, hb);
+        c.fillEllipse(190, 194, 105, 52, hb);
+
+        if (anim.isTornado) {
+            drawTornadoFunnel(c, anim);
+        }
+
+        c.fillRect(0, 176, SCREEN_W, 64, hf);
+        c.fillEllipse(115, 204, 155, 42, hf);
+
+        // Cozy wildflowers & grass tufts on meadow
+        c.fillCircle(24, 212, 3, pal.flowerA);
+        c.fillCircle(42, 222, 2, pal.flowerB);
+        c.fillCircle(124, 218, 3, pal.flowerB);
+        c.fillCircle(146, 226, 2, pal.flowerA);
+        c.fillCircle(218, 214, 3, pal.flowerA);
+        c.drawLine(32, 206, 30, 199, pal.mossLight);
+        c.drawLine(34, 206, 37, 200, pal.mossLight);
+        c.drawLine(134, 208, 132, 201, pal.mossLight);
+        c.drawLine(136, 208, 139, 202, pal.mossLight);
+
+        // 5. The Little Mossy Log Home (with sleeping Sprout inside if asleep!)
+        drawLogHome(c, pal, anim, now);
+
+        // 6. Awake Sprout standing happily in the meadow, OR doing the silly Windy fly-away & run-back skit!
+        if (!anim.isSleeping) {
+            if (anim.isWindy && !anim.isHappy) {
+                float wp = fmodf(anim.tSec, 6.4f);
+                if (wp < 1.5f) {
+                    FrameAnim brace = anim;
+                    brace.shiverX = ((now / 45UL) % 2 == 0) ? -2 : 2;
+                    drawSproutAwake(c, 78 + (int)(wp * 4.0f), 172, pal, brace, rt, false);
+                } else if (wp < 3.2f) {
+                    float u = (wp - 1.5f) / 1.7f;
+                    int fx = 84 + (int)(u * 92.0f);
+                    int fy = 170 - (int)(sinf(u * 2.4f) * 68.0f) - (int)(u * 24.0f);
+                    float sc = 1.0f - u * 0.56f;
+                    drawSproutScaled(c, fx, fy, sc, pal, true, false, anim.tSec);
+                } else if (wp < 5.5f) {
+                    float u = (wp - 3.2f) / 2.3f;
+                    int rx = 166 - (int)(u * 88.0f);
+                    int bounce = -(int)(fabsf(sinf(anim.tSec * 22.0f)) * (4.0f + u * 5.0f));
+                    int ry = 142 + (int)(u * 30.0f) + bounce;
+                    float sc = 0.44f + u * 0.56f;
+                    c.fillCircle(rx + (int)(18 * sc), ry + (int)(26 * sc), max(2, (int)(4 * sc)), rgb565(228, 224, 206));
+                    c.fillCircle(rx + (int)(26 * sc), ry + (int)(24 * sc), max(1, (int)(3 * sc)), rgb565(214, 212, 194));
+                    drawSproutScaled(c, rx, ry, sc, pal, false, true, anim.tSec);
+                } else {
+                    drawSproutAwake(c, 78, 172, pal, anim, rt, false);
+                }
+            } else {
+                drawSproutAwake(c, 78, 172, pal, anim, rt, false);
+            }
+        }
+
+        // 7. Weather & Magic foreground particles
+        if (anim.isWindy) {
+            uint16_t gustCol = rgb565(242, 248, 246);
+            for (int i = 0; i < 6; i++) {
+                int gx = ((int)(now / 4UL) + i * 67) % 300 - 50;
+                int gy = 54 + i * 28 + (int)(sinf(anim.tSec * 4.0f + i) * 6.0f);
+                c.drawFastHLine(gx, gy, 28 + (i % 3) * 10, gustCol);
+                c.drawFastHLine(gx + 6, gy + 1, 18, gustCol);
+            }
+            for (int i = 0; i < 7; i++) {
+                int lx = ((int)(now / 5UL) + i * 51) % 260 - 15;
+                int ly = 72 + i * 22 + (int)(sinf(anim.tSec * 7.0f + i * 1.4f) * 12.0f);
+                c.fillEllipse(lx, ly, 4, 2, (i % 2 == 0) ? pal.mossLight : pal.flowerA);
+            }
+        } else if (anim.isRainy || anim.isTornado) {
+            uint16_t rainCol = anim.lightningActive ? rgb565(244, 250, 255) : rgb565(178, 218, 246);
+            int dropCount = anim.isStormy ? 26 : 18;
+            for (int i = 0; i < dropCount; i++) {
+                int rx = (i * 37 + (int)(now / 14UL)) % SCREEN_W;
+                int ry = (i * 53 + (int)(now / (anim.isStormy ? 5UL : 7UL))) % SCREEN_H;
+                c.drawLine(rx, ry, rx - (anim.isStormy ? 5 : 3), ry + 9, rainCol);
+            }
+        } else if (anim.isSnowy) {
+            for (int i = 0; i < 18; i++) {
+                int sx = (i * 41 + (int)(sinf(anim.tSec + i) * 14.0f) + SCREEN_W) % SCREEN_W;
+                int sy = (i * 29 + (int)(now / 26UL)) % SCREEN_H;
+                c.fillCircle(sx, sy, (i % 3 == 0) ? 2 : 1, 0xFFFF);
+            }
+        } else if (anim.isNight || anim.isDusk) {
+            // Drifting warm golden cottagecore fireflies!
+            for (int i = 0; i < 7; i++) {
+                int fx = 24 + (i * 33) + (int)(sinf(anim.tSec * 1.1f + i * 1.7f) * 14.0f);
+                int fy = 110 + (i % 3) * 34 + (int)(cosf(anim.tSec * 1.4f + i) * 10.0f);
+                bool glow = sinf(anim.tSec * 3.0f + i * 2.1f) > -0.2f;
+                if (glow) {
+                    c.fillCircle(fx, fy, 3, rgb565(120, 114, 48));
+                    c.fillCircle(fx, fy, 1, rgb565(255, 242, 138));
+                }
+            }
+        }
+
+        // Floating musical notes while Sprout dances!
+        if (anim.isDancing) {
+            static const uint16_t kNoteCols[3] = {
+                rgb565(254, 218, 112), rgb565(248, 134, 168), rgb565(132, 224, 246)
+            };
+            static const int kNoteOffX[3] = {-36, 40, 8};
+            for (int i = 0; i < 3; i++) {
+                float p = fmodf(anim.tSec * 0.72f + i * 0.33f, 1.0f);
+                int nx = 78 + kNoteOffX[i] + (int)(sinf(anim.tSec * 3.8f + i * 2.1f) * 6.0f);
+                int ny = 122 - (int)(p * 44.0f);
+                drawMusicNote(c, nx, ny, kNoteCols[i]);
+            }
+        }
+
+        // 8. Floating affection hearts & Focus-complete confetti!
+        if (anim.isConfetti) {
+            static const uint16_t kConfCols[5] = {
+                rgb565(248, 114, 132), rgb565(254, 224, 114),
+                rgb565(132, 206, 122), rgb565(126, 202, 248), rgb565(214, 168, 248)
+            };
+            for (int i = 0; i < 18; i++) {
+                int cx = (i * 43 + (int)(sinf(anim.tSec * 3.0f + i) * 14.0f) + SCREEN_W) % SCREEN_W;
+                int cy = (i * 31 + (int)(now / 12UL)) % SCREEN_H;
+                c.fillRect(cx, cy, (i % 2 == 0) ? 4 : 3, 3, kConfCols[i % 5]);
+            }
+        }
+        for (int i = 0; i < MAX_HEARTS; i++) {
+            if (_hearts[i].active) {
+                drawHeart(c, (int)_hearts[i].x, (int)_hearts[i].y, _hearts[i].size, pal.heartColor);
+            }
+        }
+
+        // 9. Subtle top corner weather/time pills OR Focus Timer pill OR severe alert badge OR temporary speech bubble
+        if (anim.hasBubble) {
+            drawSpeechBubble(c, rt, pal);
+        } else if (anim.isFocusing) {
+            // Cozy Focus Timer countdown pill at top center!
+            uint16_t pillBg = rgb565(34, 46, 40);
+            c.fillRoundRect(42, 8, 156, 28, 12, pillBg);
+            c.drawRoundRect(42, 8, 156, 28, 12, pal.clockAccent);
+            uint32_t m = rt.timerRemSec / 60;
+            uint32_t s = rt.timerRemSec % 60;
+            char fbuf[36];
+            snprintf(fbuf, sizeof(fbuf), "%s %02lu:%02lu%s",
+                     rt.timerLabel, (unsigned long)m, (unsigned long)s,
+                     rt.timerPaused ? " ||" : "");
+            c.s.setTextDatum(MC_DATUM);
+            c.s.setTextColor(rgb565(254, 246, 232));
+            c.drawString(fbuf, 120, 20, 2);
+            // Tiny progress bar along bottom edge of Focus pill
+            int barW = 132;
+            float prog = (rt.timerTotalSec > 0) ? (1.0f - (float)rt.timerRemSec / (float)rt.timerTotalSec) : 0.0f;
+            int fillW = constrain((int)(barW * prog), 0, barW);
+            c.fillRect(54, 31, barW, 3, rgb565(58, 74, 66));
+            if (fillW > 0) c.fillRect(54, 31, fillW, 3, pal.clockAccent);
+        } else {
+            uint16_t pillBg = anim.isNight ? rgb565(24, 30, 48) : rgb565(44, 58, 52);
+            if (anim.isTornado || (rt.alertKind == AlertKind::Storm && !anim.isSleeping)) {
+                bool blink = ((now / 450UL) % 2) == 0;
+                uint16_t alertBg = anim.isTornado
+                    ? (blink ? rgb565(214, 52, 48) : rgb565(156, 36, 34))
+                    : (blink ? rgb565(222, 134, 42) : rgb565(168, 96, 32));
+                c.fillRoundRect(8, 8, 92, 22, 11, alertBg);
+                c.s.setTextDatum(MC_DATUM);
+                c.s.setTextColor(0xFFFF);
+                c.drawString(anim.isTornado ? "! TORNADO" : "! STORM", 54, 19, 2);
+            } else if (rt.weatherValid) {
+                c.fillRoundRect(8, 8, 66, 22, 11, pillBg);
+                drawMiniWeatherIcon(c, 20, 19, rt.weatherKind, anim.isNight);
+                int dispTemp = cfg.useCelsius ? (int)roundf(rt.tempC) : (int)roundf(rt.tempC * 9.0f / 5.0f + 32.0f);
+                char tbuf[12];
+                snprintf(tbuf, sizeof(tbuf), "%d%s", dispTemp, cfg.useCelsius ? "C" : "F");
+                c.s.setTextDatum(ML_DATUM);
+                c.s.setTextColor(rgb565(252, 244, 228));
+                c.drawString(tbuf, 31, 19, 2);
+            }
+            if (rt.timeValid) {
+                char clk[12];
+                formatShortTime(clk, sizeof(clk), rt.hour, rt.minute, cfg.use24h);
+                int w = cfg.use24h ? 48 : 66;
+                c.fillRoundRect(SCREEN_W - w - 8, 8, w, 22, 11, pillBg);
+                c.s.setTextDatum(MC_DATUM);
+                c.s.setTextColor(rgb565(252, 244, 228));
+                c.drawString(clk, SCREEN_W - w / 2 - 8, 19, 2);
+            }
+        }
+    }
+
+    // --- SCENE 2: Cozy Desk Clock & Date Mode ---
+    void drawClockScene(BandCanvas& c, const SproutConfig& cfg, const SproutRuntime& rt, const ThemePalette& pal, const FrameAnim& anim, unsigned long now) {
+        drawGradientBg(c, pal.clockBgTop, pal.clockBgBot, SCREEN_H);
+
+        // Subtle twinkling firefly/star dots in upper background
+        for (int i = 0; i < 6; i++) {
+            int fx = 22 + i * 38 + (int)(sinf(anim.tSec * 0.9f + i) * 8.0f);
+            int fy = 24 + (i % 2) * 20 + (int)(cosf(anim.tSec * 1.1f + i) * 5.0f);
+            if (sinf(anim.tSec * 2.4f + i * 1.8f) > 0.0f) {
+                c.fillCircle(fx, fy, 1, pal.clockAccent);
+            }
+        }
+
+        // Top subtle Wi-Fi / Name header
+        c.s.setTextDatum(MC_DATUM);
+        c.s.setTextColor(pal.clockSubtext);
+        c.drawString(cfg.name, 120, 22, 2);
+
+        // Big readable Time display!
+        int dispH = rt.timeValid ? rt.hour : 12;
+        int dispM = rt.timeValid ? rt.minute : 0;
+        bool isPm = dispH >= 12;
+        if (!cfg.use24h) {
+            dispH = dispH % 12;
+            if (dispH == 0) dispH = 12;
+        }
+        char timeBuf[8];
+        if (cfg.use24h) {
+            snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", dispH, dispM);
+        } else {
+            snprintf(timeBuf, sizeof(timeBuf), "%d:%02d", dispH, dispM);
+        }
+
+        c.s.setTextDatum(MC_DATUM);
+        c.s.setTextColor(pal.clockText);
+        int timeX = cfg.use24h ? 120 : 104;
+        c.drawString(timeBuf, timeX, 74, 6);
+
+        if (!cfg.use24h) {
+            // Cute AM/PM pill badge
+            c.fillRoundRect(184, 58, 36, 22, 8, pal.clockAccent);
+            c.s.setTextDatum(MC_DATUM);
+            c.s.setTextColor(rgb565(255, 250, 244));
+            c.drawString(isPm ? "PM" : "AM", 202, 69, 2);
+        }
+
+        // Cozy Date line
+        static const char* kDays[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+        static const char* kMonths[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+        char dateBuf[24];
+        if (rt.timeValid) {
+            int wd = constrain(rt.weekday, 0, 6);
+            int mo = constrain(rt.month - 1, 0, 11);
+            snprintf(dateBuf, sizeof(dateBuf), "%s, %s %d", kDays[wd], kMonths[mo], rt.day);
+        } else {
+            snprintf(dateBuf, sizeof(dateBuf), "Cozy Desk Mode");
+        }
+        c.s.setTextDatum(MC_DATUM);
+        c.s.setTextColor(pal.clockSubtext);
+        c.drawString(dateBuf, 120, 116, 4);
+
+        // Weather OR Windows "Now Playing" pill on Cozy Clock!
+        uint16_t pillCol = lerp565(pal.clockBgTop, pal.hillFront, 55);
+        if (rt.mediaPlaying && rt.mediaTitle[0] != '\0') {
+            c.fillRoundRect(16, 138, 208, 26, 13, pillCol);
+            c.drawRoundRect(16, 138, 208, 26, 13, pal.clockAccent);
+            // Cute drawn eighth-note icon!
+            c.fillCircle(30, 155, 3, pal.clockAccent);
+            c.drawFastVLine(32, 145, 10, pal.clockAccent);
+            c.drawLine(32, 145, 37, 147, pal.clockAccent);
+            c.drawLine(32, 146, 37, 148, pal.clockAccent);
+
+            String np(rt.mediaTitle);
+            if (rt.mediaArtist[0] != '\0') {
+                np += " - ";
+                np += rt.mediaArtist;
+            }
+            // Gentle marquee scroll if longer than 22 chars
+            String shown = np;
+            if ((int)np.length() > 22) {
+                String padded = np + "   *   " + np;
+                int shift = (int)((now / 260UL) % (np.length() + 7));
+                shown = padded.substring(shift, shift + 22);
+            }
+            c.s.setTextDatum(ML_DATUM);
+            c.s.setTextColor(pal.clockText);
+            c.drawString(shown.c_str(), 42, 151, 2);
+        } else {
+            c.fillRoundRect(46, 138, 148, 26, 13, pillCol);
+            if (rt.weatherValid) {
+                drawMiniWeatherIcon(c, 64, 151, rt.weatherKind, anim.isNight);
+                int dispTemp = cfg.useCelsius ? (int)roundf(rt.tempC) : (int)roundf(rt.tempC * 9.0f / 5.0f + 32.0f);
+                char wbuf[28];
+                snprintf(wbuf, sizeof(wbuf), "%d%s - %s", dispTemp, cfg.useCelsius ? "C" : "F", weatherKindLabel(rt.weatherKind));
+                c.s.setTextDatum(ML_DATUM);
+                c.s.setTextColor(pal.clockText);
+                c.drawString(wbuf, 78, 151, 2);
+            } else {
+                c.s.setTextDatum(MC_DATUM);
+                c.s.setTextColor(pal.clockSubtext);
+                c.drawString(anim.isSleeping ? "Sprout is snoozing" : "Double-tap for Sprout", 120, 151, 2);
+            }
+        }
+
+        // Bottom mossy meadow strip + mini Sprout!
+        c.fillEllipse(120, 234, 150, 34, pal.hillBack);
+        c.fillEllipse(120, 240, 155, 28, pal.hillFront);
+        c.fillCircle(42, 224, 3, pal.flowerA);
+        c.fillCircle(196, 222, 3, pal.flowerB);
+        drawSproutAwake(c, 120, 208, pal, anim, rt, true);
+
+        // Hearts & speech bubble still work in Clock mode!
+        for (int i = 0; i < MAX_HEARTS; i++) {
+            if (_hearts[i].active) {
+                drawHeart(c, (int)_hearts[i].x, (int)_hearts[i].y, _hearts[i].size, pal.heartColor);
+            }
+        }
+        if (anim.hasBubble) {
+            drawSpeechBubble(c, rt, pal);
+        }
+    }
+
+    static void formatShortTime(char* buf, size_t len, int h, int m, bool use24h) {
+        if (use24h) {
+            snprintf(buf, len, "%02d:%02d", h, m);
+        } else {
+            bool pm = h >= 12;
+            int h12 = h % 12;
+            if (h12 == 0) h12 = 12;
+            snprintf(buf, len, "%d:%02d%s", h12, m, pm ? "p" : "a");
+        }
+    }
+
+    TFT_eSPI* _tft;
+    TFT_eSprite _strip;
+    HeartParticle _hearts[MAX_HEARTS];
+};

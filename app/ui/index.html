@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sprout: Cozy Desk Buddy</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="28" height="28">
+            <rect x="11" y="18" width="14" height="13" rx="6" fill="#fcf1dc"/>
+            <ellipse cx="18" cy="15" rx="14" ry="9" fill="#e05c56"/>
+            <circle cx="12" cy="13" r="2.3" fill="#fcf3e0"/>
+            <circle cx="23" cy="12" r="2.6" fill="#fcf3e0"/>
+            <circle cx="18" cy="9" r="1.8" fill="#fcf3e0"/>
+            <circle cx="14.5" cy="23.5" r="1.4" fill="#2e2220"/>
+            <circle cx="21.5" cy="23.5" r="1.4" fill="#2e2220"/>
+            <ellipse cx="12" cy="25.5" rx="1.8" ry="1" fill="#f59298"/>
+            <ellipse cx="24" cy="25.5" rx="1.8" ry="1" fill="#f59298"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Sprout</h1>
+          <p class="subtitle">Cozy Cottagecore Desk Buddy</p>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div id="connBadge" class="conn-badge disconnected">
+          <span class="conn-dot"></span>
+          <span id="connLabel">Searching for Sprout...</span>
+        </div>
+        <button id="btnReconnect" class="icon-btn" title="Reconnect to cube">↻</button>
+        <button id="btnUiTheme" class="icon-btn" title="Switch Light / Dark mode">☀</button>
+      </div>
+    </header>
+
+    <!-- Cozy GitHub Update Banner (auto-shown when a newer release exists) -->
+    <div id="updateBanner" class="update-banner hidden">
+      <span id="updateBannerText">✨ A new version of Sprout is available on GitHub!</span>
+      <div class="btn-group">
+        <button id="btnInstallUpdate" class="btn btn-primary">Update &amp; Restart</button>
+        <button id="btnDismissUpdate" class="btn btn-ghost">Later</button>
+      </div>
+    </div>
+
+    <!-- Main 2-Column Dashboard -->
+    <main class="dashboard">
+      <!-- Left Column: Live Cube Preview + Quick Controls -->
+      <section class="left-col">
+        <div class="card preview-card">
+          <div class="preview-header">
+            <span class="card-title">Live Cube Preview</span>
+            <span id="patCounter" class="pill-stat">♥ 0 pats</span>
+          </div>
+
+          <div class="cube-frame" title="Click Sprout to give a head pat!">
+            <div class="cube-touch-hint">Top Touch Sensor · Click preview to pet</div>
+            <canvas id="sproutCanvas" width="240" height="240"></canvas>
+          </div>
+
+          <div class="quick-actions">
+            <button id="btnPet" class="btn btn-primary">♥ Pet Sprout</button>
+            <button id="btnToggleMode" class="btn btn-secondary">🕒 Clock View</button>
+            <button id="btnToggleSleep" class="btn btn-secondary">🌙 Tuck In</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <span class="card-title">Cottagecore Cap Theme</span>
+          </div>
+          <div id="themeGrid" class="theme-grid">
+            <button class="theme-chip active" data-theme="classic">
+              <span class="swatch" style="background:#e05c56"></span>Classic Red
+            </button>
+            <button class="theme-chip" data-theme="sakura">
+              <span class="swatch" style="background:#f292ae"></span>Sakura Pink
+            </button>
+            <button class="theme-chip" data-theme="sage">
+              <span class="swatch" style="background:#7eae7a"></span>Sage Moss
+            </button>
+            <button class="theme-chip" data-theme="autumn">
+              <span class="swatch" style="background:#e48a42"></span>Autumn Amber
+            </button>
+            <button class="theme-chip" data-theme="lavender">
+              <span class="swatch" style="background:#ac8ade"></span>Lavender Mist
+            </button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="card-title-row">
+            <span class="card-title">Cute Hats &amp; Accessories</span>
+          </div>
+          <div id="accGrid" class="pill-grid">
+            <button class="pill-btn active" data-acc="seasonal">🍂 Seasonal</button>
+            <button class="pill-btn" data-acc="daily">🎲 Daily Surprise</button>
+            <button class="pill-btn" data-acc="none">None</button>
+            <button class="pill-btn" data-acc="flower">🌸 Flower Crown</button>
+            <button class="pill-btn" data-acc="witch">🧙 Witch Hat</button>
+            <button class="pill-btn" data-acc="bow">🎀 Bow</button>
+            <button class="pill-btn" data-acc="beanie">🧶 Winter Beanie</button>
+            <button class="pill-btn" data-acc="leaf">🌱 Tiny Leaf</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="card-title-row">
+            <span class="card-title">Time-of-Day Preview</span>
+          </div>
+          <div id="timeGrid" class="pill-grid">
+            <button class="pill-btn active" data-time="auto">✨ Real Time</button>
+            <button class="pill-btn" data-time="morning">🌅 Morning</button>
+            <button class="pill-btn" data-time="day">☀ Daytime</button>
+            <button class="pill-btn" data-time="sunset">🌇 Sunset</button>
+            <button class="pill-btn" data-time="night">🌙 Night</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="card-title-row">
+            <span class="card-title">Mood &amp; Weather Preview</span>
+          </div>
+          <div id="moodGrid" class="pill-grid">
+            <button class="pill-btn active" data-mood="auto">✨ Auto Live</button>
+            <button class="pill-btn" data-mood="cozy">🌿 Cozy</button>
+            <button class="pill-btn" data-mood="happy">💖 Happy</button>
+            <button class="pill-btn" data-mood="sunny">😎 Sunny</button>
+            <button class="pill-btn" data-mood="rainy">☔ Rainy</button>
+            <button class="pill-btn" data-mood="stormy">⚡ Storm</button>
+            <button class="pill-btn" data-mood="tornado">🌪 Tornado</button>
+            <button class="pill-btn" data-mood="windy">💨 Windy</button>
+            <button class="pill-btn" data-mood="chilly">🧣 Chilly</button>
+            <button class="pill-btn" data-mood="snowy">❄ Snowy</button>
+            <button class="pill-btn" data-mood="sleepy">💤 Sleepy</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: 4 Clean Tabbed Panels -->
+      <section class="right-col">
+        <div class="tabs tabs-4">
+          <button class="tab-btn active" data-tab="notes">💬 Notes &amp; Daily</button>
+          <button class="tab-btn" data-tab="focus">⏱ Focus &amp; Music</button>
+          <button class="tab-btn" data-tab="display">🌙 Display</button>
+          <button class="tab-btn" data-tab="connect">☁ Wi-Fi &amp; Weather</button>
+        </div>
+
+        <!-- TAB 1: Notes, Scheduled Daily Reminders & Nudges -->
+        <div id="tab-notes" class="tab-panel active">
+          <div class="card">
+            <span class="card-title">Speech-Bubble Note</span>
+            <p class="helper">Send a cozy little note that pops up in a speech bubble right above Sprout.</p>
+            <textarea id="noteInput" rows="2" maxlength="100" placeholder="e.g., Remember to take a deep breath!"></textarea>
+
+            <div class="preset-row">
+              <button class="mini-chip" data-note="Sip some water!" data-kind="hydrate">💧 Water</button>
+              <button class="mini-chip" data-note="Roll your shoulders &amp; stretch!" data-kind="stretch">🌱 Stretch</button>
+              <button class="mini-chip" data-note="You are doing great today!" data-kind="love">♥ Pep talk</button>
+              <button class="mini-chip" data-note="Cozy tea break time!" data-kind="note">🍵 Tea break</button>
+            </div>
+
+            <div class="form-row space-between">
+              <label class="inline-label">
+                Show for
+                <select id="noteDuration">
+                  <option value="8">8 sec</option>
+                  <option value="15" selected>15 sec</option>
+                  <option value="30">30 sec</option>
+                  <option value="60">60 sec</option>
+                </select>
+              </label>
+              <div class="btn-group">
+                <button id="btnClearNote" class="btn btn-ghost">Clear</button>
+                <button id="btnSendNote" class="btn btn-primary">Send Bubble</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <span class="card-title">Scheduled Daily Reminders</span>
+            <p class="helper">Repeats every day at your chosen time. Pops up on Sprout and sends a gentle Windows notification.</p>
+            <div class="form-row">
+              <input id="inpRemTime" type="time" value="09:00" style="width:128px;flex-shrink:0;" />
+              <input id="inpRemText" type="text" maxlength="80" placeholder="e.g., Take vitamins!" />
+              <button id="btnAddReminder" class="btn btn-primary" style="flex-shrink:0;">+ Add</button>
+            </div>
+            <div id="reminderList" class="reminder-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">Gentle Hydration &amp; Stretch Nudges</span>
+              <label class="switch">
+                <input type="checkbox" id="chkNudgeEnabled" />
+                <span class="slider-switch"></span>
+              </label>
+            </div>
+            <div class="form-grid-2">
+              <label class="field">
+                <span>Remind me every</span>
+                <select id="selNudgeInterval">
+                  <option value="30">30 minutes</option>
+                  <option value="45">45 minutes</option>
+                  <option value="60" selected>60 minutes</option>
+                  <option value="90">90 minutes</option>
+                  <option value="120">2 hours</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Nudge style</span>
+                <select id="selNudgeKind">
+                  <option value="alternate" selected>Alternate Water &amp; Stretch</option>
+                  <option value="hydrate">Hydration Only</option>
+                  <option value="stretch">Stretch Breaks Only</option>
+                </select>
+              </label>
+            </div>
+            <div class="btn-group" style="margin-top:10px;">
+              <button id="btnTestHydrate" class="btn btn-secondary">💧 Test Water</button>
+              <button id="btnTestStretch" class="btn btn-secondary">🌿 Test Stretch</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: Cozy Focus / Pomodoro & Windows Now Playing -->
+        <div id="tab-focus" class="tab-panel">
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">Cozy Focus / Pomodoro Buddy</span>
+              <span id="timerStatusPill" class="pill-stat">Idle</span>
+            </div>
+            <p class="helper">Sprout puts on tiny wire-rimmed reading glasses while you focus and celebrates with confetti &amp; hearts at 0:00!</p>
+
+            <div class="timer-display">
+              <div id="timerClock" class="timer-clock">25:00</div>
+              <div id="timerSub" class="helper" style="margin:0;">Pick a focus length to begin</div>
+            </div>
+
+            <div class="preset-row" style="justify-content:center;">
+              <button class="mini-chip timer-preset" data-mins="15" data-label="Quick">15 min</button>
+              <button class="mini-chip timer-preset" data-mins="25" data-label="Focus">25 min Pomodoro</button>
+              <button class="mini-chip timer-preset" data-mins="45" data-label="Deep">45 min Deep</button>
+              <button class="mini-chip timer-preset" data-mins="5" data-label="Break">5 min Break</button>
+            </div>
+
+            <div class="form-row space-between" style="margin-top:12px;">
+              <label class="inline-label">
+                Custom mins
+                <input id="inpCustomMins" type="number" min="1" max="120" value="25" style="width:74px;" />
+              </label>
+              <div class="btn-group">
+                <button id="btnStartTimer" class="btn btn-primary">▶ Start Focus</button>
+                <button id="btnPauseTimer" class="btn btn-secondary">⏸ Pause</button>
+                <button id="btnStopTimer" class="btn btn-ghost">■ Stop</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">Windows "Now Playing" Sync</span>
+              <label class="switch">
+                <input type="checkbox" id="chkNowPlaying" checked />
+                <span class="slider-switch"></span>
+              </label>
+            </div>
+            <p class="helper">Automatically displays the song &amp; artist playing in Spotify, YouTube, or Apple Music on Sprout's Cozy Clock screen.</p>
+            <div class="now-playing-box">
+              <span class="np-note">♪</span>
+              <div>
+                <strong id="npTitle">Nothing playing right now</strong>
+                <div id="npArtist" class="helper" style="margin:2px 0 0;">Play music in Spotify, YouTube, or any Windows app</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card info-card">
+            <span class="card-title">Top Button Cheat Sheet</span>
+            <ul class="gesture-list">
+              <li><strong>Single tap:</strong> Pet Sprout (hearts &amp; happy bounce, or sleepy blush if tucked in)</li>
+              <li><strong>Double tap:</strong> Switch between Sprout's Log Home &amp; Cozy Clock (with Now Playing!)</li>
+              <li><strong>Long press:</strong> Tuck Sprout into / wake from the mossy log home</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- TAB 3: Display & Daily Rhythm -->
+        <div id="tab-display" class="tab-panel">
+          <div class="card">
+            <span class="card-title">Screen Brightness</span>
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Daytime Brightness</span>
+                <strong id="lblBright">80%</strong>
+              </div>
+              <input id="rngBright" type="range" min="10" max="100" value="80" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Night / Sleep Dim</span>
+                <strong id="lblNightDim">22%</strong>
+              </div>
+              <input id="rngNightDim" type="range" min="5" max="60" value="22" />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">Log-Home Wake &amp; Sleep Schedule</span>
+              <label class="switch">
+                <input type="checkbox" id="chkAutoSleep" checked />
+                <span class="slider-switch"></span>
+              </label>
+            </div>
+            <p class="helper">Sprout automatically wakes up and tucks into the mossy log home with night dimming.</p>
+            <div class="form-grid-2">
+              <label class="field">
+                <span>Wake Up Time</span>
+                <input id="inpWakeTime" type="time" value="07:30" />
+              </label>
+              <label class="field">
+                <span>Bedtime (Tuck In)</span>
+                <input id="inpSleepTime" type="time" value="22:30" />
+              </label>
+            </div>
+            <button id="btnSaveSchedule" class="btn btn-secondary" style="margin-top:12px;">Save Schedule</button>
+          </div>
+
+          <div class="card">
+            <div class="form-grid-2">
+              <div>
+                <span class="card-title">Screen Rotation</span>
+                <p class="helper">Rotate if placed sideways.</p>
+                <div id="rotGroup" class="segmented">
+                  <button data-rot="0" class="active">0°</button>
+                  <button data-rot="1">90°</button>
+                  <button data-rot="2">180°</button>
+                  <button data-rot="3">270°</button>
+                </div>
+              </div>
+              <div>
+                <span class="card-title">Clock &amp; Temp Units</span>
+                <p class="helper">Instant update on cube.</p>
+                <div class="unit-toggles">
+                  <div id="clockFmtGroup" class="segmented">
+                    <button data-24h="false" class="active">12h</button>
+                    <button data-24h="true">24h</button>
+                  </div>
+                  <div id="tempUnitGroup" class="segmented">
+                    <button data-cel="false" class="active">°F</button>
+                    <button data-cel="true">°C</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: Wi-Fi, Weather, Forecast & Wireless OTA -->
+        <div id="tab-connect" class="tab-panel">
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">Local Weather &amp; NWS Severe Alerts</span>
+              <span id="weatherBadge" class="pill-stat">Not set</span>
+            </div>
+            <p class="helper">Watches live weather + official US NWS severe alerts (thunderstorms, tornadoes, high wind) with zero API keys!</p>
+            <div class="form-row">
+              <input id="inpCity" type="text" placeholder="e.g., Austin, TX or 60601" />
+              <button id="btnSetCity" class="btn btn-primary">Set City</button>
+              <button id="btnRefreshWeather" class="btn btn-secondary">↻</button>
+            </div>
+            <div id="forecastStrip" class="forecast-strip"></div>
+            <p id="weatherFeedback" class="status-msg"></p>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">One-Click Cube Wi-Fi &amp; Wireless OTA</span>
+              <span id="wifiIpBadge" class="pill-stat">USB Only</span>
+            </div>
+            <div class="form-grid-2">
+              <label class="field">
+                <span>Wi-Fi Network (SSID)</span>
+                <input id="inpSsid" type="text" placeholder="Your 2.4 GHz Wi-Fi name" />
+              </label>
+              <label class="field">
+                <span>Wi-Fi Password</span>
+                <input id="inpWifiPass" type="password" placeholder="Wi-Fi password" />
+              </label>
+            </div>
+            <div class="form-row" style="margin-top:10px;">
+              <button id="btnSaveWifi" class="btn btn-primary">Save &amp; Connect Cube</button>
+              <input id="inpManualIp" type="text" placeholder="Manual IP (e.g. 172.16.21.196)" />
+              <button id="btnSaveManualIp" class="btn btn-secondary">Use IP</button>
+            </div>
+            <div class="divider"></div>
+            <div class="form-row space-between">
+              <div>
+                <strong style="font-size:12.5px;">Wireless Firmware Update (OTA)</strong>
+                <p class="helper" style="margin:2px 0 0;">Beams the latest Sprout firmware (local or GitHub Release) over Wi-Fi.</p>
+              </div>
+              <div class="btn-group" style="flex-shrink:0;">
+                <button id="btnCheckUpdates" class="btn btn-ghost">Check GitHub</button>
+                <button id="btnOtaUpdate" class="btn btn-secondary">⚡ Update Cube</button>
+              </div>
+            </div>
+            <p id="wifiFeedback" class="status-msg"></p>
+          </div>
+
+          <div class="card">
+            <details class="flasher-details">
+              <summary class="card-title" style="cursor:pointer;">🔌 First-Time USB Cube Flasher (Replace Factory Miner Firmware)</summary>
+              <p class="helper" style="margin-top:8px;">
+                Only needed once on a brand-new <strong>NM-TV-1.54</strong> cube!
+                1) Unplug USB-C · 2) Bridge the two <strong>BOOT</strong> pads on the back of the PCB ·
+                3) Plug USB-C in for 1 sec &amp; release (screen stays dark) · 4) Pick your COM port and click Flash!
+              </p>
+              <div class="form-row">
+                <select id="selUsbPort" style="flex:1;"></select>
+                <button id="btnRefreshPorts" class="btn btn-secondary" title="Refresh COM ports">↻</button>
+                <button id="btnUsbFlash" class="btn btn-primary">🔌 Flash Cube via USB</button>
+              </div>
+              <p id="flashFeedback" class="status-msg"></p>
+            </details>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">Windows App Preferences</span>
+              <span id="appVersionPill" class="pill-stat">v1.0.0</span>
+            </div>
+            <div class="pref-row">
+              <div>
+                <strong>Windows Tray Notifications</strong>
+                <p class="helper">Gentle alerts for Daily Reminders, Focus Complete, and NWS Severe Alerts.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkWinNotify" checked />
+                <span class="slider-switch"></span>
+              </label>
+            </div>
+            <div class="pref-row">
+              <div>
+                <strong>Minimize to System Tray on Close</strong>
+                <p class="helper">Keeps Sprout syncing weather, music &amp; reminders quietly in your tray.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkMinTray" checked />
+                <span class="slider-switch"></span>
+              </label>
+            </div>
+            <div class="pref-row">
+              <div>
+                <strong>Start Sprout with Windows</strong>
+                <p class="helper">Launches quietly in the system tray when you sign in.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkAutoStart" />
+                <span class="slider-switch"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

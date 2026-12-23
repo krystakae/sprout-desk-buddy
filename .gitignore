@@ -1,0 +1,21 @@
+# Local virtual environment & Python caches
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+dist/
+build/
+*.spec
+
+# PlatformIO build artifacts
+firmware/.pio/
+firmware/.vscode/
+
+# User-local settings, personal raw photos & internal handoff notes
+app/user_settings.json
+PXL_*.jpg
+desk_companion_handoff.md
+
+# OS / Editor
+.DS_Store
+Thumbs.db
