@@ -15,14 +15,12 @@ class SproutNet {
 public:
     using CommandHandler = std::function<String(const String& jsonBody)>;
     using StatusProvider = std::function<String()>;
-    using FrameStreamer = std::function<void(WiFiClient& client)>;
 
-    void begin(SproutConfig* cfg, SproutRuntime* rt, CommandHandler cmdHandler, StatusProvider statusProvider, FrameStreamer frameStreamer = nullptr) {
+    void begin(SproutConfig* cfg, SproutRuntime* rt, CommandHandler cmdHandler, StatusProvider statusProvider) {
         _cfg = cfg;
         _rt = rt;
         _cmdHandler = cmdHandler;
         _statusProvider = statusProvider;
-        _frameStreamer = frameStreamer;
 
         WiFi.mode(WIFI_STA);
         WiFi.setHostname(DEVICE_HOSTNAME);
@@ -186,18 +184,6 @@ private:
             _server.send(200, "application/json", _statusProvider());
         });
 
-        _server.on("/api/frame", HTTP_GET, [this]() {
-            addCors();
-            _server.sendHeader("Cache-Control", "no-store");
-            _server.sendHeader("Connection", "close");
-            _server.setContentLength(SCREEN_W * SCREEN_H * 2);
-            _server.send(200, "application/octet-stream", "");
-            WiFiClient cl = _server.client();
-            if (_frameStreamer && cl.connected()) {
-                _frameStreamer(cl);
-            }
-        });
-
         _server.on("/api/cmd", HTTP_OPTIONS, [this]() {
             addCors();
             _server.send(204, "text/plain", "");
@@ -287,7 +273,6 @@ private:
     SproutRuntime* _rt = nullptr;
     CommandHandler _cmdHandler;
     StatusProvider _statusProvider;
-    FrameStreamer _frameStreamer;
     WebServer _server{80};
     bool _connecting = false;
     bool _mdnsStarted = false;

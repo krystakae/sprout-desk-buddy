@@ -45,6 +45,8 @@ class SproutTransport:
         self._transport: str = "disconnected"  # "usb" | "wifi" | "disconnected"
         self._last_status: dict[str, Any] = {}
         self._last_event_seq: int = 0
+        self._seq_initialized: bool = False
+        self._probed_non_sprout_ports: set[str] = set()
         self._on_event: Callable[[dict[str, Any]], None] | None = None
         self._zc: Zeroconf | None = None
         self._browser: ServiceBrowser | None = None
@@ -225,12 +227,18 @@ class SproutTransport:
                 return None
 
             if self._transport == "wifi":
-                # Also opportunistically check if USB was just plugged in
-                if self._candidate_usb_ports() and self._try_open_usb():
-                    st = self._send_serial_unlocked({"cmd": "get_status"}, timeout=1.4)
-                    if st and st.get("event") == "status":
-                        self._ingest_status_unlocked(st)
-                        return st
+                # Also opportunistically check if a newly plugged-in USB port is Sprout
+                cand_ports = set(self._candidate_usb_ports())
+                self._probed_non_sprout_ports &= cand_ports
+                unprobed = cand_ports - self._probed_non_sprout_ports
+                if unprobed:
+                    if self._try_open_usb():
+                        st = self._send_serial_unlocked({"cmd": "get_status"}, timeout=1.4)
+                        if st and st.get("event") == "status":
+                            self._ingest_status_unlocked(st)
+                            return st
+                    else:
+                        self._probed_non_sprout_ports.update(unprobed)
                 try:
                     r = self._http.get(f"http://{self._wifi_host}/api/status", timeout=2.0)
                     if r.status_code == 200:
@@ -302,8 +310,8 @@ class SproutTransport:
                     continue
 
                 ev = msg.get("event", "")
-                # If an async touch event arrived right before our reply, dispatch it and keep reading
-                if ev in ("touch_tap", "touch_double", "touch_hold", "ready"):
+                # If an async event arrived right before our reply, dispatch it and keep reading
+                if ev in ("touch_tap", "touch_double", "touch_hold", "timer_done", "ready"):
                     self._handle_async_msg_unlocked(msg)
                     continue
                 return msg
@@ -317,7 +325,12 @@ class SproutTransport:
             self._wifi_host = st["ip"]
         seq = int(st.get("event_seq") or 0)
         last_ev = st.get("last_event") or ""
-        if seq > self._last_event_seq and last_ev in ("touch_tap", "touch_double", "touch_hold"):
+        if not self._seq_initialized:
+            # Ignore stale events from before this companion session started
+            self._last_event_seq = seq
+            self._seq_initialized = True
+            return
+        if seq > self._last_event_seq and last_ev in ("touch_tap", "touch_double", "touch_hold", "timer_done"):
             self._last_event_seq = seq
             if self._on_event:
                 self._on_event({"event": last_ev, "seq": seq})
@@ -328,5 +341,6 @@ class SproutTransport:
         seq = int(msg.get("seq") or 0)
         if seq > self._last_event_seq:
             self._last_event_seq = seq
-        if self._on_event and msg.get("event") in ("touch_tap", "touch_double", "touch_hold"):
+        self._seq_initialized = True
+        if self._on_event and msg.get("event") in ("touch_tap", "touch_double", "touch_hold", "timer_done"):
             self._on_event(msg)

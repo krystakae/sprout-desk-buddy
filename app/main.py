@@ -1,6 +1,7 @@
 """Sprout Desk Buddy: Windows Companion App (pywebview + pystray)."""
 from __future__ import annotations
 
+import ctypes
 import json
 import sys
 import threading
@@ -43,7 +44,32 @@ def create_sprout_tray_icon() -> Image.Image:
     return img
 
 
+def _acquire_single_instance_mutex() -> int | None:
+    """Ensure only one Sprout tray instance runs on Windows; focus existing window if already open."""
+    if sys.platform != "win32":
+        return 1
+    try:
+        kernel32 = ctypes.windll.kernel32
+        user32 = ctypes.windll.user32
+        handle = kernel32.CreateMutexW(None, False, "Local\\SproutDeskBuddySingleInstance")
+        if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            hwnd = user32.FindWindowW(None, "Sprout: Cozy Desk Buddy")
+            if hwnd:
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                user32.ShowWindow(hwnd, 5)  # SW_SHOW
+                user32.SetForegroundWindow(hwnd)
+            if handle:
+                kernel32.CloseHandle(handle)
+            return None
+        return handle
+    except Exception:
+        return 1
+
+
 def main() -> None:
+    _mutex_handle = _acquire_single_instance_mutex()
+    if _mutex_handle is None:
+        return
     start_minimized = "--minimized" in sys.argv
     api = SproutApi()
     window_ref: list[webview.Window] = []
@@ -96,16 +122,16 @@ def main() -> None:
     def setup_tray() -> None:
         menu = pystray.Menu(
             pystray.MenuItem("Open Sprout", show_window, default=True),
-            pystray.MenuItem("Pet Sprout", lambda *_: api.pet_sprout()),
+            pystray.MenuItem("Pet Sprout", lambda *_: push_to_ui(api.pet_sprout())),
             pystray.MenuItem(
                 "Toggle Sprout / Clock",
-                lambda *_: api.set_mode(
+                lambda *_: push_to_ui(api.set_mode(
                     "pet" if api.transport.last_status.get("mode") == "clock" else "clock"
-                ),
+                )),
             ),
             pystray.MenuItem(
                 "Tuck In / Wake Up",
-                lambda *_: api.set_sleep(not bool(api.transport.last_status.get("sleeping"))),
+                lambda *_: push_to_ui(api.set_sleep(not bool(api.transport.last_status.get("sleeping")))),
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit Sprout", quit_app),

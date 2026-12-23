@@ -1,6 +1,5 @@
 #pragma once
 #include <Arduino.h>
-#include <Client.h>
 #include <TFT_eSPI.h>
 #include <math.h>
 #include "config.h"
@@ -86,38 +85,6 @@ public:
         }
     }
 
-    // Stream the exact 240x240 RGB565 framebuffer rendered by the cube directly to a network client.
-    // Reuses the existing 240x48 _strip sprite so zero extra RAM is required.
-    void streamFrameTo(Client& out, const SproutConfig& cfg, const SproutRuntime& rt) {
-        unsigned long now = millis();
-        FrameAnim anim = computeAnim(cfg, rt, now);
-        const ThemePalette& pal = getThemePalette(cfg.theme);
-
-        for (int bandY = 0; bandY < SCREEN_H; bandY += BAND_H) {
-            BandCanvas c{_strip, bandY};
-            if (cfg.mode == ScreenMode::Clock) {
-                drawClockScene(c, cfg, rt, pal, anim, now);
-            } else {
-                drawPetScene(c, cfg, rt, pal, anim, now);
-            }
-
-            const uint8_t* ptr = (const uint8_t*)_strip.getPointer();
-            const size_t total = SCREEN_W * BAND_H * 2;
-            size_t sent = 0;
-            while (sent < total && out.connected()) {
-                size_t chunk = min<size_t>(1440, total - sent);
-                size_t written = out.write(ptr + sent, chunk);
-                if (written == 0) {
-                    return;
-                }
-                sent += written;
-            }
-            if (!out.connected()) {
-                return;
-            }
-        }
-    }
-
 private:
     static constexpr int MAX_HEARTS = 8;
 
@@ -155,7 +122,7 @@ private:
     FrameAnim computeAnim(const SproutConfig& cfg, const SproutRuntime& rt, unsigned long now) {
         FrameAnim a{};
         a.tSec = now * 0.001f;
-        a.isSleeping = rt.sleeping || (rt.moodOverride == MoodOverride::Sleepy);
+        a.isSleeping = (rt.moodOverride == MoodOverride::Sleepy) || (rt.moodOverride == MoodOverride::Auto && rt.sleeping);
         a.isHappy = (now < rt.happyUntilMs) || (rt.moodOverride == MoodOverride::Happy);
         a.isFocusing = rt.timerRunning;
         a.isConfetti = (now < rt.confettiUntilMs);
@@ -192,7 +159,9 @@ private:
             wk = WeatherKind::Storm; alert = AlertKind::Tornado;
         } else if (rt.moodOverride == MoodOverride::Windy) {
             wk = WeatherKind::PartlyCloudy; windKmh = 48.0f; alert = AlertKind::Windy;
-            a.isNight = false; a.isDusk = false;
+            if (rt.timeOverride == TimeOverride::Auto) {
+                a.isNight = false; a.isDusk = false;
+            }
         } else if (rt.moodOverride == MoodOverride::Snowy) {
             wk = WeatherKind::Snow; tempC = -1.0f; alert = AlertKind::None;
         } else if (rt.moodOverride == MoodOverride::Sunny) {
@@ -259,7 +228,7 @@ private:
         int glanceSlot = (now / 4500UL) % 5;
         a.glanceX = (glanceSlot == 1) ? -2 : (glanceSlot == 3 ? 2 : 0);
 
-        a.isDancing = rt.mediaPlaying && !a.isSleeping && !a.isTornado && !a.isWindy;
+        a.isDancing = (rt.mediaPlaying || rt.moodOverride == MoodOverride::Dancing) && !a.isSleeping && !a.isTornado && !a.isWindy;
         a.danceSwayX = a.isDancing ? (int)(sinf(a.tSec * 6.5f) * 5.0f) : 0;
 
         // Bounce & breathing
@@ -1194,7 +1163,7 @@ private:
             if (fillW > 0) c.fillRect(54, 31, fillW, 3, pal.clockAccent);
         } else {
             uint16_t pillBg = anim.isNight ? rgb565(24, 30, 48) : rgb565(44, 58, 52);
-            if (anim.isTornado || (rt.alertKind == AlertKind::Storm && !anim.isSleeping)) {
+            if (anim.isTornado || (anim.isStormy && !anim.isSleeping)) {
                 bool blink = ((now / 450UL) % 2) == 0;
                 uint16_t alertBg = anim.isTornado
                     ? (blink ? rgb565(214, 52, 48) : rgb565(156, 36, 34))

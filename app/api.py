@@ -1,7 +1,6 @@
 """Backend API bridge for the Sprout Windows Companion App."""
 from __future__ import annotations
 
-import base64
 import datetime
 import json
 import os
@@ -10,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 import webbrowser
 import winreg
@@ -63,7 +63,32 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 
+def _sanitize_ascii(text: str, max_len: int) -> str:
+    """Normalize text to printable ASCII so TFT_eSPI Font 2 never draws garbled glyphs."""
+    s = str(text or "")
+    s = (
+        s.replace("\u2018", "'")
+         .replace("\u2019", "'")
+         .replace("\u201c", '"')
+         .replace("\u201d", '"')
+         .replace("\u2014", "-")
+         .replace("\u2013", "-")
+    )
+    s = unicodedata.normalize("NFKD", s)
+    cleaned = "".join(
+        ch if 32 <= ord(ch) <= 126 else (" " if ch in "\r\n\t" else "")
+        for ch in s
+    )
+    return " ".join(cleaned.split())[:max_len]
+
+
 def _local_tz_offset_seconds() -> int:
+    try:
+        off = datetime.datetime.now().astimezone().utcoffset()
+        if off is not None:
+            return int(off.total_seconds())
+    except Exception:
+        pass
     if time.daylight and time.localtime().tm_isdst > 0:
         return -time.altzone
     return -time.timezone
@@ -113,7 +138,6 @@ class SproutApi:
 
         self._stop_event = threading.Event()
         self._ota_pause = threading.Event()
-        self._frame_http = requests.Session()
         self._bg_thread: threading.Thread | None = None
         self._last_time_sync: float = 0.0
         self._last_weather_push: float = 0.0
@@ -232,6 +256,9 @@ class SproutApi:
             self._check_daily_reminders(is_connected)
 
             if is_connected:
+                if not was_connected:
+                    # Force re-sync of currently playing music after reconnect or cube reboot
+                    self._last_media_sent = (False, "", "")
                 # Sync PC local time right on connect and every 30 minutes
                 if (not was_connected) or (now - self._last_time_sync > 1800):
                     self._sync_time_to_cube()
@@ -273,7 +300,9 @@ class SproutApi:
 
         info = get_now_playing()
         self._current_media = info
-        sig = (bool(info["playing"]), str(info["title"]), str(info["artist"]))
+        title_ascii = _sanitize_ascii(str(info["title"]), 60)
+        artist_ascii = _sanitize_ascii(str(info["artist"]), 44)
+        sig = (bool(info["playing"]), title_ascii, artist_ascii)
         if sig != self._last_media_sent:
             self._last_media_sent = sig
             self.transport.send_command({
@@ -339,7 +368,7 @@ class SproutApi:
             r = requests.get(
                 "https://api.weather.gov/alerts/active",
                 params={"point": f"{lat:.4f},{lon:.4f}"},
-                headers={"User-Agent": "SproutDeskBuddy/1.0 (local-desktop-companion)", "Accept": "application/geo+json"},
+                headers={"User-Agent": f"SproutDeskBuddy/{APP_VERSION} (local-desktop-companion)", "Accept": "application/geo+json"},
                 timeout=6.0,
             )
             if r.status_code != 200:
@@ -360,7 +389,7 @@ class SproutApi:
                     kind = "windy"
                 if priority[kind] > priority[best_kind]:
                     best_kind = kind
-                    best_title = ev[:36]
+                    best_title = _sanitize_ascii(ev, 36)
             return (best_kind, best_title)
         except Exception:
             return ("none", "")
@@ -409,7 +438,7 @@ class SproutApi:
                 changed = True
                 text = str(rem.get("text") or "Reminder!").strip()
                 if is_connected:
-                    self.transport.send_command({"cmd": "say", "text": text[:100], "seconds": 25, "kind": "note"})
+                    self.transport.send_command({"cmd": "say", "text": _sanitize_ascii(text, 100), "seconds": 25, "kind": "note"})
                 self._notify_windows("Sprout Reminder", text)
         if changed:
             self._save_settings()
@@ -435,26 +464,6 @@ class SproutApi:
             self.transport.send_command({"cmd": "say", "text": msg, "seconds": 16, "kind": kind})
 
     # --- Public methods callable from JS UI ---
-
-    def get_live_frame(self) -> dict[str, Any]:
-        """Fetch the exact 240x240 RGB565 framebuffer directly from the cube over Wi-Fi."""
-        if self._ota_pause.is_set():
-            return {"ok": False}
-        host = (
-            self.transport.last_status.get("ip")
-            or self.transport.connection_info.get("wifi_host")
-            or self._settings.get("manual_ip")
-            or ""
-        )
-        if not host:
-            return {"ok": False}
-        try:
-            r = self._frame_http.get(f"http://{host}/api/frame", timeout=(1.2, 2.0))
-            if r.status_code == 200 and len(r.content) == 240 * 240 * 2:
-                return {"ok": True, "rgb565_b64": base64.b64encode(r.content).decode("ascii")}
-        except Exception:
-            pass
-        return {"ok": False}
 
     def get_state(self) -> dict[str, Any]:
         return {
@@ -504,7 +513,7 @@ class SproutApi:
 
     def start_timer(self, minutes: int, label: str = "Focus") -> dict[str, Any]:
         secs = max(10, min(7200, int(minutes) * 60))
-        self.transport.send_command({"cmd": "timer", "action": "start", "seconds": secs, "label": str(label)[:18]})
+        self.transport.send_command({"cmd": "timer", "action": "start", "seconds": secs, "label": _sanitize_ascii(label, 18) or "Focus"})
         return self.get_state()
 
     def pause_timer(self) -> dict[str, Any]:
@@ -551,7 +560,7 @@ class SproutApi:
     def send_note(self, text: str, seconds: int = 12, kind: str = "note") -> dict[str, Any]:
         self.transport.send_command({
             "cmd": "say",
-            "text": str(text).strip()[:110],
+            "text": _sanitize_ascii(text, 110),
             "seconds": int(seconds),
             "kind": kind,
         })

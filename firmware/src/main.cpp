@@ -38,6 +38,7 @@ void loadConfig() {
     prefs.begin("sprout", true);
     String name = prefs.getString("name", "Sprout");
     strncpy(cfg.name, name.c_str(), sizeof(cfg.name) - 1);
+    cfg.name[sizeof(cfg.name) - 1] = '\0';
     cfg.mode = (ScreenMode)prefs.getUChar("mode", 0);
     cfg.theme = (ThemeId)prefs.getUChar("theme", 0);
     cfg.brightness = prefs.getUChar("bright", 80);
@@ -52,8 +53,11 @@ void loadConfig() {
     String pass = prefs.getString("pass", "");
     String city = prefs.getString("city", "");
     strncpy(cfg.wifiSsid, ssid.c_str(), sizeof(cfg.wifiSsid) - 1);
+    cfg.wifiSsid[sizeof(cfg.wifiSsid) - 1] = '\0';
     strncpy(cfg.wifiPass, pass.c_str(), sizeof(cfg.wifiPass) - 1);
+    cfg.wifiPass[sizeof(cfg.wifiPass) - 1] = '\0';
     strncpy(cfg.city, city.c_str(), sizeof(cfg.city) - 1);
+    cfg.city[sizeof(cfg.city) - 1] = '\0';
     cfg.lat = prefs.getFloat("lat", 0.0f);
     cfg.lon = prefs.getFloat("lon", 0.0f);
     cfg.hasLocation = prefs.getBool("hasloc", false);
@@ -140,7 +144,11 @@ String buildStatusJson() {
     doc["time_valid"] = rt.timeValid;
     doc["hour"] = rt.hour;
     doc["minute"] = rt.minute;
+    doc["weekday"] = rt.weekday;
+    doc["month"] = rt.month;
+    doc["day"] = rt.day;
     doc["bubble_active"] = (rt.bubbleText[0] != '\0' && millis() < rt.bubbleUntilMs);
+    doc["bubble_kind"] = bubbleKindToName(rt.bubbleKind);
     doc["bubble_text"] = (millis() < rt.bubbleUntilMs) ? rt.bubbleText : "";
     doc["happy"] = (millis() < rt.happyUntilMs);
     doc["confetti"] = (millis() < rt.confettiUntilMs);
@@ -339,6 +347,9 @@ String handleCommandJson(const String& raw, const char* transportName) {
     if (strcmp(cmd, "set_sleep") == 0) {
         bool target = doc["sleeping"] | (!rt.sleeping);
         rt.sleeping = target;
+        if (target) {
+            rt.moodOverride = MoodOverride::Auto;
+        }
         rt.manualSleepOverride = true;
         applyBacklight();
         return buildStatusJson();
@@ -503,6 +514,9 @@ void handleTouch() {
         recordEvent("touch_double");
     } else if (ev == TouchEvent::LongPress) {
         rt.sleeping = !rt.sleeping;
+        if (rt.sleeping) {
+            rt.moodOverride = MoodOverride::Auto;
+        }
         rt.manualSleepOverride = true;
         applyBacklight();
         recordEvent("touch_hold");
@@ -549,8 +563,7 @@ void setup() {
         &cfg,
         &rt,
         [](const String& body) { return handleCommandJson(body, "wifi"); },
-        []() { return buildStatusJson(); },
-        [](WiFiClient& cl) { renderer.streamFrameTo(cl, cfg, rt); }
+        []() { return buildStatusJson(); }
     );
 
     // Announce ready over USB Serial
@@ -571,6 +584,7 @@ void updateFocusTimer() {
             rt.confettiUntilMs = now + 7000UL;
             renderer.triggerHearts(78, 128, 7);
             strncpy(rt.bubbleText, "Focus complete! Great job!", sizeof(rt.bubbleText) - 1);
+            rt.bubbleText[sizeof(rt.bubbleText) - 1] = '\0';
             rt.bubbleKind = BubbleKind::Love;
             rt.bubbleUntilMs = now + 9000UL;
             recordEvent("timer_done");

@@ -13,7 +13,7 @@
 #define TOUCH_PIN 32
 #endif
 
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.0.1"
 #define DEVICE_HOSTNAME "sprout"
 #define SCREEN_W 240
 #define SCREEN_H 240
@@ -58,7 +58,8 @@ enum class MoodOverride : uint8_t {
     Snowy = 7,
     Stormy = 8,
     Tornado = 9,
-    Windy = 10
+    Windy = 10,
+    Dancing = 11
 };
 
 enum class AlertKind : uint8_t {
@@ -228,6 +229,7 @@ inline MoodOverride moodFromName(const char* s) {
     if (strcasecmp(s, "stormy") == 0 || strcasecmp(s, "storm") == 0) return MoodOverride::Stormy;
     if (strcasecmp(s, "tornado") == 0) return MoodOverride::Tornado;
     if (strcasecmp(s, "windy") == 0) return MoodOverride::Windy;
+    if (strcasecmp(s, "dancing") == 0 || strcasecmp(s, "dance") == 0) return MoodOverride::Dancing;
     return MoodOverride::Auto;
 }
 
@@ -243,7 +245,17 @@ inline const char* moodToName(MoodOverride m) {
         case MoodOverride::Stormy: return "stormy";
         case MoodOverride::Tornado: return "tornado";
         case MoodOverride::Windy: return "windy";
+        case MoodOverride::Dancing: return "dancing";
         default: return "auto";
+    }
+}
+
+inline const char* bubbleKindToName(BubbleKind k) {
+    switch (k) {
+        case BubbleKind::Hydrate: return "hydrate";
+        case BubbleKind::Stretch: return "stretch";
+        case BubbleKind::Love: return "love";
+        default: return "note";
     }
 }
 

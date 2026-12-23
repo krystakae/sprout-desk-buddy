@@ -13,7 +13,7 @@ from typing import Any
 import requests
 import serial.tools.list_ports
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 GITHUB_REPO = "krystakae/sprout-desk-buddy"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -123,14 +123,20 @@ def apply_windows_exe_update(exe_url: str) -> dict[str, Any]:
         script = (
             "@echo off\r\n"
             f"set PID={pid}\r\n"
+            "set RETRIES=0\r\n"
             ":waitloop\r\n"
             'tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL\r\n'
             "if not errorlevel 1 (\r\n"
             "  timeout /t 1 /nobreak >NUL\r\n"
             "  goto waitloop\r\n"
             ")\r\n"
+            ":moveloop\r\n"
             "timeout /t 1 /nobreak >NUL\r\n"
-            f'move /Y "{new_exe}" "{current_exe}" >NUL\r\n'
+            f'move /Y "{new_exe}" "{current_exe}" >NUL 2>&1\r\n'
+            "if errorlevel 1 (\r\n"
+            "  set /A RETRIES+=1\r\n"
+            "  if %RETRIES% LSS 10 goto moveloop\r\n"
+            ")\r\n"
             f'start "" "{current_exe}"\r\n'
             'del "%~f0"\r\n'
         )
