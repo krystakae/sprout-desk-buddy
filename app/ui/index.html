@@ -35,17 +35,23 @@
           <span class="conn-dot"></span>
           <span id="connLabel">Searching for Sprout...</span>
         </div>
+        <button id="btnTopUpdate" class="btn btn-secondary top-update-btn" title="Check for app &amp; cube firmware updates">⬇ Update</button>
         <button id="btnReconnect" class="icon-btn" title="Reconnect to cube">↻</button>
         <button id="btnUiTheme" class="icon-btn" title="Switch Light / Dark mode">☀</button>
       </div>
     </header>
 
-    <!-- Cozy GitHub Update Banner (auto-shown when a newer release exists) -->
+    <!-- Cozy Update & Firmware Drawer (auto-shown when updates exist or when Update is clicked) -->
     <div id="updateBanner" class="update-banner hidden">
-      <span id="updateBannerText">✨ A new version of Sprout is available on GitHub!</span>
+      <div class="update-banner-info">
+        <span id="updateBannerText">App v1.1.0 · Cube offline</span>
+        <div id="updateStatusMsg" class="update-status-msg"></div>
+      </div>
       <div class="btn-group">
-        <button id="btnInstallUpdate" class="btn btn-primary">Update &amp; Restart</button>
-        <button id="btnDismissUpdate" class="btn btn-ghost">Later</button>
+        <button id="btnBannerCheck" class="btn btn-secondary">↻ Check GitHub</button>
+        <button id="btnBannerOta" class="btn btn-secondary">⚡ Update Cube</button>
+        <button id="btnInstallUpdate" class="btn btn-primary hidden">✨ Update App &amp; Restart</button>
+        <button id="btnDismissUpdate" class="btn btn-ghost" title="Close update panel">✕</button>
       </div>
     </div>
 
@@ -56,7 +62,10 @@
         <div class="card preview-card">
           <div class="preview-header">
             <span class="card-title">Live Cube Preview</span>
-            <span id="patCounter" class="pill-stat">♥ 0 pats</span>
+            <div class="preview-pills">
+              <span id="cubeFwPill" class="pill-stat">Cube --</span>
+              <span id="patCounter" class="pill-stat">♥ 0 pats</span>
+            </div>
           </div>
 
           <div class="cube-frame" title="Click Sprout to give a head pat!">
@@ -68,6 +77,11 @@
             <button id="btnPet" class="btn btn-primary">♥ Pet Sprout</button>
             <button id="btnToggleMode" class="btn btn-secondary">🕒 Clock View</button>
             <button id="btnToggleSleep" class="btn btn-secondary">🌙 Tuck In</button>
+          </div>
+          <div id="viewPills" class="view-pills">
+            <button class="pill-btn active" data-view="pet">🍄 Pet</button>
+            <button class="pill-btn" data-view="clock">🕒 Clock</button>
+            <button class="pill-btn" data-view="potions">🧪 Potions</button>
           </div>
         </div>
 
@@ -107,7 +121,19 @@
             <button class="pill-btn" data-acc="bow">🎀 Bow</button>
             <button class="pill-btn" data-acc="beanie">🧶 Winter Beanie</button>
             <button class="pill-btn" data-acc="leaf">🌱 Tiny Leaf</button>
+            <button class="pill-btn" data-acc="crown" id="btnAccCrown" title="Unlocks at 100 pats (Friendship Lv.3)">👑 Crown</button>
           </div>
+
+          <div class="divider"></div>
+
+          <div class="card-title-row">
+            <span class="card-title">Saved Outfits</span>
+          </div>
+          <div class="form-row">
+            <input id="inpOutfitName" type="text" maxlength="20" placeholder="e.g., Cozy Rainy" />
+            <button id="btnSaveOutfit" class="btn btn-secondary" style="flex-shrink:0;">+ Save</button>
+          </div>
+          <div id="outfitList" class="outfit-list"></div>
 
           <div class="divider"></div>
 
@@ -132,6 +158,7 @@
             <button class="pill-btn" data-mood="cozy">🌿 Cozy</button>
             <button class="pill-btn" data-mood="happy">💖 Happy</button>
             <button class="pill-btn" data-mood="dancing">🎵 Dance</button>
+            <button class="pill-btn" data-mood="on_air">🎙 On Air</button>
             <button class="pill-btn" data-mood="sunny">😎 Sunny</button>
             <button class="pill-btn" data-mood="rainy">☔ Rainy</button>
             <button class="pill-btn" data-mood="stormy">⚡ Storm</button>
@@ -193,6 +220,17 @@
               <button id="btnAddReminder" class="btn btn-primary" style="flex-shrink:0;">+ Add</button>
             </div>
             <div id="reminderList" class="reminder-list"></div>
+          </div>
+
+          <div class="card">
+            <span class="card-title">Event Countdown Pill</span>
+            <p class="helper">Set an upcoming special date to show a cute countdown alternating on Clock view.</p>
+            <div class="form-row">
+              <input id="inpCountdownLabel" type="text" maxlength="18" placeholder="e.g., Vacation" />
+              <input id="inpCountdownDate" type="date" style="width:152px;flex-shrink:0;" />
+              <button id="btnSaveCountdown" class="btn btn-primary" style="flex-shrink:0;">Save</button>
+              <button id="btnClearCountdown" class="btn btn-ghost" style="flex-shrink:0;">Clear</button>
+            </div>
           </div>
 
           <div class="card">
@@ -282,6 +320,42 @@
             </div>
           </div>
 
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">Game / Fullscreen Auto-Quiet Mode</span>
+              <label class="switch">
+                <input type="checkbox" id="chkGameQuiet" checked />
+                <span class="slider-switch"></span>
+              </label>
+            </div>
+            <p class="helper">Pauses hydration/stretch nudges &amp; non-urgent notifications while gaming fullscreen, and shows what you are playing on Clock view.</p>
+            <div class="now-playing-box">
+              <span class="np-note">🎮</span>
+              <div>
+                <strong id="gameQuietTitle">Not in a fullscreen game</strong>
+                <div id="gameQuietSub" class="helper" style="margin:2px 0 0;">Live PC Potion stats ready on Potions view</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">"On Air" / Discord &amp; Call Mode</span>
+              <label class="switch">
+                <input type="checkbox" id="chkOnAir" checked />
+                <span class="slider-switch"></span>
+              </label>
+            </div>
+            <p class="helper">Automatically detects when your mic or webcam is active in Discord, Zoom, Teams, Slack, or Webex and puts a headset &amp; live badge on Sprout.</p>
+            <div class="now-playing-box">
+              <span class="np-note">🎙</span>
+              <div>
+                <strong id="onAirTitle">Not in a call right now</strong>
+                <div id="onAirSub" class="helper" style="margin:2px 0 0;">Join Discord, Zoom, Teams, or any call to go On Air</div>
+              </div>
+            </div>
+          </div>
+
           <div class="card info-card">
             <span class="card-title">Top Button Cheat Sheet</span>
             <ul class="gesture-list">
@@ -332,6 +406,59 @@
               </label>
             </div>
             <button id="btnSaveSchedule" class="btn btn-secondary" style="margin-top:12px;">Save Schedule</button>
+          </div>
+
+          <div class="card">
+            <span class="card-title">Custom Pet Name &amp; Birthday Magic</span>
+            <p class="helper">Rename Sprout right on the cube, and set a birthday for a surprise party hat &amp; cake slice!</p>
+            <div class="form-row">
+              <input id="inpPetName" type="text" maxlength="18" placeholder="Sprout" />
+              <button id="btnSavePetName" class="btn btn-primary" style="flex-shrink:0;">Rename</button>
+            </div>
+            <div class="form-row" style="margin-top:10px;">
+              <select id="selBdayMonth" style="flex:1;">
+                <option value="0">Birthday: Off</option>
+                <option value="1">January</option>
+                <option value="2">February</option>
+                <option value="3">March</option>
+                <option value="4">April</option>
+                <option value="5">May</option>
+                <option value="6">June</option>
+                <option value="7">July</option>
+                <option value="8">August</option>
+                <option value="9">September</option>
+                <option value="10">October</option>
+                <option value="11">November</option>
+                <option value="12">December</option>
+              </select>
+              <input id="inpBdayDay" type="number" min="0" max="31" value="0" placeholder="Day" style="width:76px;flex-shrink:0;" />
+              <button id="btnSaveBirthday" class="btn btn-secondary" style="flex-shrink:0;">Save</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <span class="card-title">Top-Button Gesture Customization</span>
+            <p class="helper">Choose what double-tapping or long-pressing the top touch pad does.</p>
+            <div class="form-grid-2">
+              <label class="field">
+                <span>Double-Tap Action</span>
+                <select id="selDoubleTap">
+                  <option value="0">Cycle Pet / Clock / Potions</option>
+                  <option value="1">Toggle Pet / Clock</option>
+                  <option value="2">Start / Stop 25m Focus</option>
+                  <option value="3">Extra Head Pat</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Long-Press Action</span>
+                <select id="selLongPress">
+                  <option value="0">Tuck In / Wake Up</option>
+                  <option value="1">Start / Stop 25m Focus</option>
+                  <option value="2">Toggle PC Potions View</option>
+                </select>
+              </label>
+            </div>
+            <button id="btnSaveGestures" class="btn btn-secondary" style="margin-top:10px;">Save Gestures</button>
           </div>
 
           <div class="card">
@@ -435,7 +562,7 @@
           <div class="card">
             <div class="card-title-row">
               <span class="card-title">Windows App Preferences</span>
-              <span id="appVersionPill" class="pill-stat">v1.0.2</span>
+              <span id="appVersionPill" class="pill-stat">v1.1.0</span>
             </div>
             <div class="pref-row">
               <div>

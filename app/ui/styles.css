@@ -142,6 +142,21 @@ body {
   transform: translateY(-1px);
 }
 
+.top-update-btn {
+  height: 36px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.top-update-btn.has-update {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(224, 107, 96, 0.25);
+}
+
 /* Dashboard Grid */
 .dashboard {
   display: grid;
@@ -188,6 +203,12 @@ body {
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--muted);
+}
+
+.preview-pills {
+  display: flex;
+  gap: 6px;
+  align-items: center;
 }
 
 .helper {
@@ -740,13 +761,14 @@ input[type="range"] {
   margin-top: 2px;
 }
 
-/* GitHub Update Banner */
+/* GitHub Update & Firmware Drawer */
 .update-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
-  padding: 10px 15px;
+  padding: 11px 15px;
   margin-bottom: 14px;
   border-radius: 14px;
   background: var(--surface-2);
@@ -754,6 +776,34 @@ input[type="range"] {
   font-size: 13px;
   font-weight: 600;
   box-shadow: var(--shadow);
+}
+
+.update-banner-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 220px;
+  flex: 1;
+}
+
+.update-status-msg {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  min-height: 14px;
+}
+
+.update-status-msg:empty {
+  display: none;
+}
+
+.update-banner .btn-group {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.hidden {
+  display: none;
 }
 
 .update-banner.hidden {
@@ -766,4 +816,70 @@ input[type="range"] {
 
 .flasher-details summary::-webkit-details-marker {
   display: none;
+}
+
+.view-pills {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.view-pills .pill-btn {
+  text-align: center;
+}
+
+.outfit-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.outfit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.outfit-chip button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.outfit-chip .outfit-del {
+  color: var(--muted);
+  margin-left: 2px;
+}
+
+.outfit-chip .outfit-del:hover {
+  color: var(--accent);
+}
+
+.pill-btn.locked {
+  opacity: 0.55;
+}
+
+input[type="date"] {
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 12.5px;
+  outline: none;
 }

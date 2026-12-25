@@ -20,7 +20,9 @@ from typing import Any, Callable
 
 import requests
 
+from call_sync import get_call_status
 from media_sync import get_now_playing
+from system_sync import get_system_stats
 from transport import SproutTransport
 from updater import (
     APP_VERSION,
@@ -30,6 +32,7 @@ from updater import (
     download_file,
     flash_merged_firmware_usb,
     list_serial_ports,
+    parse_version,
 )
 
 APP_DIR = Path(__file__).resolve().parent
@@ -62,6 +65,22 @@ if not SETTINGS_PATH.exists() and LEGACY_SETTINGS_PATH.exists():
 
 FIRMWARE_BIN_PATH = PROJECT_DIR / "firmware" / ".pio" / "build" / "nmtv154" / "firmware.bin"
 MERGED_BIN_PATH = PROJECT_DIR / "dist" / "sprout-firmware-merged.bin"
+
+
+def _find_local_ota_bin() -> Path | None:
+    """Return the first available local/bundled sprout-firmware.bin for wireless OTA."""
+    candidates: list[Path] = [FIRMWARE_BIN_PATH]
+    if hasattr(sys, "_MEIPASS"):
+        candidates.append(Path(sys._MEIPASS) / "sprout-firmware.bin")
+    candidates.append(Path(sys.executable).resolve().parent / "sprout-firmware.bin")
+    candidates.append(PROJECT_DIR / "dist" / "sprout-firmware.bin")
+    for p in candidates:
+        try:
+            if p.is_file() and p.stat().st_size > 0:
+                return p
+        except OSError:
+            pass
+    return None
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_REG_NAME = "SproutDeskBuddy"
 
@@ -70,6 +89,12 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "minimize_to_tray": True,
     "win_notifications": True,
     "now_playing_enabled": True,
+    "on_air_enabled": True,
+    "game_quiet_enabled": True,
+    "countdown_label": "",
+    "countdown_date": "",
+    "birthday_mmdd": "",
+    "outfits": [],
     "manual_ip": "",
     "last_wifi_ip": "",
     "city": "",
@@ -95,6 +120,14 @@ def _sanitize_ascii(text: str, max_len: int) -> str:
          .replace("\u2665", "<3")
          .replace("\u2764", "<3")
          .replace("\U0001f496", "<3")
+         .replace("\U0001f344", "*")
+         .replace("\u2728", "*")
+         .replace("\U0001f33f", "~")
+         .replace("\U0001f331", "~")
+         .replace("\U0001f4a7", "~")
+         .replace("\U0001f375", "[tea]")
+         .replace("\U0001f3b5", "~")
+         .replace("\u266a", "~")
     )
     s = unicodedata.normalize("NFKD", s)
     cleaned = "".join(
@@ -172,6 +205,9 @@ class SproutApi:
         self._last_time_sync: float = 0.0
         self._last_weather_push: float = 0.0
         self._last_media_poll: float = 0.0
+        self._last_call_poll: float = 0.0
+        self._last_sys_poll: float = 0.0
+        self._last_sys_push: float = 0.0
         self._last_nudge_ts: float = time.monotonic()
         self._nudge_toggle: bool = False
         self._cached_weather: dict[str, Any] | None = None
@@ -179,6 +215,10 @@ class SproutApi:
         self._last_alert_notified: str = ""
         self._last_media_sent: tuple[bool, str, str] = (False, "", "")
         self._current_media: dict[str, Any] = {"playing": False, "title": "", "artist": ""}
+        self._last_call_sent: tuple[bool, str] = (False, "")
+        self._current_call: dict[str, Any] = {"active": False, "app": "", "mic": False, "cam": False}
+        self._last_sys_sent: tuple[bool, str, int, int, int] = (False, "", -1, -1, -1)
+        self._current_sys_stats: dict[str, Any] = {"cpu": 0, "ram": 0, "gpu": -1, "fullscreen": False, "game_name": ""}
         self._release_info: dict[str, Any] = {
             "ok": True,
             "current_version": APP_VERSION,
@@ -197,8 +237,13 @@ class SproutApi:
     def set_quit_callback(self, cb: Callable[[], None]) -> None:
         self._on_quit_app = cb
 
-    def _notify_windows(self, title: str, message: str) -> None:
+    def _is_game_quiet(self) -> bool:
+        return bool(self._settings.get("game_quiet_enabled", True) and self._current_sys_stats.get("fullscreen"))
+
+    def _notify_windows(self, title: str, message: str, urgent: bool = False) -> None:
         if not self._settings.get("win_notifications", True):
+            return
+        if not urgent and self._is_game_quiet():
             return
         if self._on_notify:
             try:
@@ -311,8 +356,12 @@ class SproutApi:
 
             if is_connected:
                 if not was_connected:
-                    # Force re-sync of currently playing music after reconnect or cube reboot
+                    # Force re-sync of music, call status, PC stats, countdown & birthday after reconnect
                     self._last_media_sent = (False, "", "")
+                    self._last_call_sent = (False, "")
+                    self._last_sys_sent = (False, "", -1, -1, -1)
+                    self._push_countdown_to_cube()
+                    self._push_birthday_to_cube()
                 # Sync PC local time right on connect and every 30 minutes
                 if (not was_connected) or (now - self._last_time_sync > 1800):
                     self._sync_time_to_cube()
@@ -330,6 +379,16 @@ class SproutApi:
                 if now - self._last_media_poll >= 3.0:
                     self._last_media_poll = now
                     self._sync_now_playing()
+
+                # Poll Windows "On Air" / Discord & Call status every ~3 seconds
+                if now - self._last_call_poll >= 3.0:
+                    self._last_call_poll = now
+                    self._sync_on_air()
+
+                # Poll local PC CPU/RAM/GPU & fullscreen game state every ~3 seconds
+                if now - self._last_sys_poll >= 3.0:
+                    self._last_sys_poll = now
+                    self._sync_system_stats(now)
 
                 # Check gentle hydration / stretch nudge scheduler
                 self._maybe_send_scheduled_nudge(now)
@@ -367,6 +426,79 @@ class SproutApi:
                 "title": sig[1],
                 "artist": sig[2],
             })
+
+    def _sync_on_air(self) -> None:
+        if not self._settings.get("on_air_enabled", True):
+            if self._last_call_sent[0]:
+                self._last_call_sent = (False, "")
+                self._current_call = {"active": False, "app": "", "mic": False, "cam": False}
+                self.transport.send_command({"cmd": "on_air", "active": False, "app": ""})
+                log.info("On Air disabled; cleared cube status")
+            return
+
+        info = get_call_status()
+        self._current_call = info
+        active = bool(info.get("active"))
+        app_ascii = _sanitize_ascii(str(info.get("app") or ""), 18) if active else ""
+        sig = (active, app_ascii)
+        if sig != self._last_call_sent:
+            self._last_call_sent = sig
+            self.transport.send_command({
+                "cmd": "on_air",
+                "active": active,
+                "app": app_ascii,
+            })
+            log.info("On Air status changed: active=%s app=%s mic=%s cam=%s", active, app_ascii, info.get("mic"), info.get("cam"))
+
+    def _sync_system_stats(self, now: float) -> None:
+        stats = get_system_stats()
+        self._current_sys_stats = stats
+        quiet = bool(self._settings.get("game_quiet_enabled", True) and stats.get("fullscreen"))
+        game_name = _sanitize_ascii(str(stats.get("game_name") or ""), 22) if quiet else ""
+        cpu = int(stats.get("cpu", 0))
+        ram = int(stats.get("ram", 0))
+        gpu = int(stats.get("gpu", -1))
+
+        in_potions = self.transport.last_status.get("mode") == "potions"
+        quiet_changed = (quiet, game_name) != (self._last_sys_sent[0], self._last_sys_sent[1])
+        stats_changed = (cpu, ram, gpu) != (self._last_sys_sent[2], self._last_sys_sent[3], self._last_sys_sent[4])
+        if quiet_changed or (in_potions and stats_changed) or (stats_changed and (now - self._last_sys_push >= 15.0)):
+            self._last_sys_sent = (quiet, game_name, cpu, ram, gpu)
+            self._last_sys_push = now
+            self.transport.send_command({
+                "cmd": "pc_stats",
+                "cpu": cpu,
+                "ram": ram,
+                "gpu": gpu,
+                "game_quiet": quiet,
+                "game_name": game_name,
+            })
+
+    def _compute_countdown_days(self) -> int:
+        raw = str(self._settings.get("countdown_date") or "").strip()
+        if not raw:
+            return -1
+        try:
+            target = datetime.date.fromisoformat(raw)
+            return max(-1, (target - datetime.date.today()).days)
+        except Exception:
+            return -1
+
+    def _push_countdown_to_cube(self) -> None:
+        label = _sanitize_ascii(str(self._settings.get("countdown_label") or ""), 18)
+        days = self._compute_countdown_days() if label else -1
+        self.transport.send_command({"cmd": "set_countdown", "label": label, "days": days})
+
+    def _push_birthday_to_cube(self) -> None:
+        raw = str(self._settings.get("birthday_mmdd") or "").strip()
+        mo, dy = 0, 0
+        if "-" in raw:
+            parts = raw.split("-")
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                m_v, d_v = int(parts[0]), int(parts[1])
+                if 1 <= m_v <= 12 and 1 <= d_v <= 31:
+                    mo, dy = m_v, d_v
+        self.transport.send_command({"cmd": "set_birthday", "month": mo, "day": dy})
 
     def _fetch_open_meteo(self, lat: float, lon: float) -> dict[str, Any] | None:
         try:
@@ -463,7 +595,7 @@ class SproutApi:
         alert_sig = f"{alert_kind}:{alert_title}" if alert_kind != "none" else ""
         if alert_sig and alert_sig != self._last_alert_notified:
             self._last_alert_notified = alert_sig
-            self._notify_windows(f"NWS Weather Alert ({city or 'Local'})", alert_title or alert_kind.title())
+            self._notify_windows(f"NWS Weather Alert ({city or 'Local'})", alert_title or alert_kind.title(), urgent=True)
         elif not alert_sig:
             self._last_alert_notified = ""
 
@@ -494,7 +626,7 @@ class SproutApi:
                 rem["last_fired_date"] = today
                 changed = True
                 text = str(rem.get("text") or "Reminder!").strip()
-                if is_connected:
+                if is_connected and not self._is_game_quiet():
                     self.transport.send_command({"cmd": "say", "text": _sanitize_ascii(text, 100), "seconds": 25, "kind": "note"})
                 self._notify_windows("Sprout Reminder", text)
         if changed:
@@ -506,7 +638,7 @@ class SproutApi:
             self._last_nudge_ts = now
             return
         st = self.transport.last_status
-        if st.get("sleeping"):
+        if st.get("sleeping") or self._is_game_quiet():
             return
         interval_sec = max(5, int(self._settings.get("nudge_interval_min", 60))) * 60
         if now - self._last_nudge_ts >= interval_sec:
@@ -529,6 +661,18 @@ class SproutApi:
             self._last_usb_list_ts = now_mono
         with self._settings_lock:
             settings_copy = dict(self._settings)
+        latest_ver = str(self._release_info.get("latest_version") or "")
+        fw_ota_url = str(self._release_info.get("fw_ota_url") or "")
+        target_candidates = [APP_VERSION]
+        if fw_ota_url and latest_ver:
+            target_candidates.append(latest_ver)
+        target_fw_version = max(target_candidates, key=parse_version)
+        cube_fw = str(self.transport.last_status.get("fw") or "")
+        cube_update_available = bool(
+            self.transport.connection_info["connected"]
+            and cube_fw
+            and parse_version(target_fw_version) > parse_version(cube_fw)
+        )
         return {
             "app_version": APP_VERSION,
             "github_repo": GITHUB_REPO,
@@ -537,9 +681,13 @@ class SproutApi:
             "settings": settings_copy,
             "forecast": list(self._forecast),
             "now_playing": dict(self._current_media),
+            "on_air": dict(self._current_call),
+            "system_stats": dict(self._current_sys_stats),
             "release": dict(self._release_info),
             "usb_ports": list(self._cached_usb_ports),
-            "ota_bin_exists": FIRMWARE_BIN_PATH.exists() or bool(self._release_info.get("fw_ota_url")),
+            "target_fw_version": target_fw_version,
+            "cube_update_available": cube_update_available,
+            "ota_bin_exists": bool(_find_local_ota_bin()) or bool(fw_ota_url),
             "start_with_windows": self._cached_startup_enabled,
         }
 
@@ -559,6 +707,10 @@ class SproutApi:
 
     def set_mode(self, mode: str) -> dict[str, Any]:
         self.transport.send_command({"cmd": "set_mode", "mode": mode})
+        if mode == "potions":
+            self._last_sys_sent = (False, "", -1, -1, -1)
+            self._last_sys_push = 0.0
+            self._sync_system_stats(time.monotonic())
         return self.get_state()
 
     def set_theme(self, theme: str) -> dict[str, Any]:
@@ -624,9 +776,13 @@ class SproutApi:
         return self.get_state()
 
     def send_note(self, text: str, seconds: int = 12, kind: str = "note") -> dict[str, Any]:
+        raw = str(text or "").strip()
+        clean = _sanitize_ascii(raw, 110)
+        if raw and not clean:
+            clean = "*"
         self.transport.send_command({
             "cmd": "say",
-            "text": _sanitize_ascii(text, 110),
+            "text": clean,
             "seconds": int(seconds),
             "kind": kind,
         })
@@ -637,9 +793,16 @@ class SproutApi:
         return self.get_state()
 
     def add_reminder(self, time_str: str, text: str) -> dict[str, Any]:
-        clean_t = str(time_str).strip()
-        clean_txt = str(text).strip()[:90]
-        if clean_t and clean_txt:
+        raw_t = str(time_str or "").strip()
+        clean_txt = str(text or "").strip()[:90]
+        parts = raw_t.split(":")
+        if len(parts) != 2 or not (parts[0].isdigit() and parts[1].isdigit()):
+            return self.get_state()
+        hh, mm = int(parts[0]), int(parts[1])
+        if not (0 <= hh <= 23 and 0 <= mm <= 59) or not clean_txt:
+            return self.get_state()
+        clean_t = f"{hh:02d}:{mm:02d}"
+        with self._settings_lock:
             self._settings["reminders"].append({
                 "id": uuid.uuid4().hex[:8],
                 "time": clean_t,
@@ -652,23 +815,26 @@ class SproutApi:
         return self.get_state()
 
     def toggle_reminder(self, rid: str, enabled: bool) -> dict[str, Any]:
-        for rem in self._settings.get("reminders", []):
-            if rem.get("id") == rid:
-                rem["enabled"] = bool(enabled)
-        self._save_settings()
+        with self._settings_lock:
+            for rem in self._settings.get("reminders", []):
+                if rem.get("id") == rid:
+                    rem["enabled"] = bool(enabled)
+            self._save_settings()
         return self.get_state()
 
     def delete_reminder(self, rid: str) -> dict[str, Any]:
-        self._settings["reminders"] = [r for r in self._settings.get("reminders", []) if r.get("id") != rid]
-        self._save_settings()
+        with self._settings_lock:
+            self._settings["reminders"] = [r for r in self._settings.get("reminders", []) if r.get("id") != rid]
+            self._save_settings()
         return self.get_state()
 
     def save_nudge_settings(self, enabled: bool, interval_min: int, kind: str) -> dict[str, Any]:
-        self._settings["nudge_enabled"] = bool(enabled)
-        self._settings["nudge_interval_min"] = max(5, int(interval_min))
-        self._settings["nudge_kind"] = kind
-        self._last_nudge_ts = time.monotonic()
-        self._save_settings()
+        with self._settings_lock:
+            self._settings["nudge_enabled"] = bool(enabled)
+            self._settings["nudge_interval_min"] = max(5, int(interval_min))
+            self._settings["nudge_kind"] = kind
+            self._last_nudge_ts = time.monotonic()
+            self._save_settings()
         return self.get_state()
 
     def test_nudge(self, kind: str = "hydrate") -> dict[str, Any]:
@@ -676,30 +842,128 @@ class SproutApi:
         return self.send_note(msg, seconds=14, kind=kind)
 
     def set_ui_theme(self, theme: str) -> dict[str, Any]:
-        self._settings["ui_theme"] = "light" if theme == "light" else "dark"
-        self._save_settings()
+        with self._settings_lock:
+            self._settings["ui_theme"] = "light" if theme == "light" else "dark"
+            self._save_settings()
         return self.get_state()
 
     def set_minimize_to_tray(self, enabled: bool) -> dict[str, Any]:
-        self._settings["minimize_to_tray"] = bool(enabled)
-        self._save_settings()
+        with self._settings_lock:
+            self._settings["minimize_to_tray"] = bool(enabled)
+            self._save_settings()
         return self.get_state()
 
     def set_windows_notifications(self, enabled: bool) -> dict[str, Any]:
-        self._settings["win_notifications"] = bool(enabled)
-        self._save_settings()
+        with self._settings_lock:
+            self._settings["win_notifications"] = bool(enabled)
+            self._save_settings()
         return self.get_state()
 
     def set_now_playing_enabled(self, enabled: bool) -> dict[str, Any]:
-        self._settings["now_playing_enabled"] = bool(enabled)
-        self._save_settings()
+        with self._settings_lock:
+            self._settings["now_playing_enabled"] = bool(enabled)
+            self._save_settings()
         self._sync_now_playing()
         return self.get_state()
 
+    def set_on_air_enabled(self, enabled: bool) -> dict[str, Any]:
+        with self._settings_lock:
+            self._settings["on_air_enabled"] = bool(enabled)
+            self._save_settings()
+        self._sync_on_air()
+        return self.get_state()
+
+    def set_game_quiet_enabled(self, enabled: bool) -> dict[str, Any]:
+        with self._settings_lock:
+            self._settings["game_quiet_enabled"] = bool(enabled)
+            self._save_settings()
+        self._sync_system_stats(time.monotonic())
+        return self.get_state()
+
+    def set_pet_name(self, name: str) -> dict[str, Any]:
+        clean = _sanitize_ascii(name, 18) or "Sprout"
+        self.transport.send_command({"cmd": "set_name", "name": clean})
+        return self.get_state()
+
+    def set_birthday(self, month: int, day: int) -> dict[str, Any]:
+        m, d = int(month or 0), int(day or 0)
+        mmdd = f"{m:02d}-{d:02d}" if (1 <= m <= 12 and 1 <= d <= 31) else ""
+        with self._settings_lock:
+            self._settings["birthday_mmdd"] = mmdd
+            self._save_settings()
+        self._push_birthday_to_cube()
+        return self.get_state()
+
+    def set_countdown(self, label: str, date_str: str) -> dict[str, Any]:
+        clean_lbl = _sanitize_ascii(label, 18)
+        clean_date = str(date_str or "").strip()
+        if clean_date:
+            try:
+                datetime.date.fromisoformat(clean_date)
+            except ValueError:
+                clean_date = ""
+        if not clean_lbl or not clean_date:
+            clean_lbl = ""
+            clean_date = ""
+        with self._settings_lock:
+            self._settings["countdown_label"] = clean_lbl
+            self._settings["countdown_date"] = clean_date
+            self._save_settings()
+        self._push_countdown_to_cube()
+        return self.get_state()
+
+    def set_gestures(self, double_tap: int, long_press: int) -> dict[str, Any]:
+        self.transport.send_command({
+            "cmd": "set_gestures",
+            "double_tap": max(0, min(3, int(double_tap))),
+            "long_press": max(0, min(2, int(long_press))),
+        })
+        return self.get_state()
+
+    def save_outfit(self, name: str) -> dict[str, Any]:
+        clean = _sanitize_ascii(name, 20)
+        if not clean:
+            return self.get_state()
+        st = self.transport.last_status
+        outfit = {
+            "id": uuid.uuid4().hex[:8],
+            "name": clean,
+            "theme": str(st.get("theme") or "classic"),
+            "accessory": str(st.get("accessory") or "seasonal"),
+            "mode": str(st.get("mode") or "pet"),
+        }
+        with self._settings_lock:
+            outfits = self._settings.setdefault("outfits", [])
+            outfits.append(outfit)
+            self._settings["outfits"] = outfits[:8]
+            self._save_settings()
+        return self.get_state()
+
+    def apply_outfit(self, oid: str) -> dict[str, Any]:
+        target = None
+        with self._settings_lock:
+            for o in self._settings.get("outfits", []):
+                if o.get("id") == oid:
+                    target = dict(o)
+                    break
+        if target:
+            self.transport.send_command({"cmd": "set_theme", "theme": target.get("theme", "classic")})
+            self.transport.send_command({"cmd": "set_accessory", "accessory": target.get("accessory", "seasonal")})
+            self.transport.send_command({"cmd": "set_mode", "mode": target.get("mode", "pet")})
+        return self.get_state()
+
+    def delete_outfit(self, oid: str) -> dict[str, Any]:
+        with self._settings_lock:
+            self._settings["outfits"] = [o for o in self._settings.get("outfits", []) if o.get("id") != oid]
+            self._save_settings()
+        return self.get_state()
+
     def set_manual_ip(self, ip: str) -> dict[str, Any]:
-        self._settings["manual_ip"] = ip.strip()
-        self._save_settings()
-        self.transport.set_manual_ip(ip.strip())
+        clean = ip.strip()
+        with self._settings_lock:
+            self._settings["manual_ip"] = clean
+            self._save_settings()
+        self.transport.set_manual_ip(clean)
         self.transport.ensure_connected()
         return self.get_state()
 
@@ -774,21 +1038,44 @@ class SproutApi:
             self._ota_pause.clear()
 
     def ota_update_firmware(self) -> dict[str, Any]:
-        """One-click wireless OTA firmware update (uses local build or latest GitHub Release)."""
-        bin_path: Path | None = FIRMWARE_BIN_PATH if FIRMWARE_BIN_PATH.exists() else None
-        if bin_path is None:
-            info = self._release_info
-            if not info.get("fw_ota_url"):
+        """One-click wireless OTA firmware update (uses newer GitHub Release or local/bundled build)."""
+        info = self._release_info
+        latest_ver = str(info.get("latest_version") or "")
+        fw_ota_url = str(info.get("fw_ota_url") or "")
+        local_bin = _find_local_ota_bin()
+        bin_path: Path | None = None
+        source_desc = ""
+        target_ver = APP_VERSION
+
+        # Prefer GitHub Release if it is strictly newer than the bundled/app version
+        if fw_ota_url and parse_version(latest_ver) > parse_version(APP_VERSION):
+            try:
+                tmp_bin = Path(tempfile.gettempdir()) / "SproutUpdater" / "sprout-firmware.bin"
+                bin_path = download_file(fw_ota_url, tmp_bin, timeout=60.0)
+                source_desc = fw_ota_url
+                target_ver = latest_ver
+            except Exception as exc:
+                return {"ok": False, "error": f"Could not download firmware from GitHub: {exc}"}
+        elif local_bin is not None:
+            bin_path = local_bin
+            source_desc = str(local_bin)
+            target_ver = APP_VERSION
+        else:
+            if not fw_ota_url:
                 info = check_latest_release()
                 if info.get("ok"):
                     self._release_info = info
-            url = str(info.get("fw_ota_url") or "")
-            if url:
+                fw_ota_url = str(info.get("fw_ota_url") or "")
+                latest_ver = str(info.get("latest_version") or APP_VERSION)
+            if fw_ota_url:
                 try:
                     tmp_bin = Path(tempfile.gettempdir()) / "SproutUpdater" / "sprout-firmware.bin"
-                    bin_path = download_file(url, tmp_bin, timeout=60.0)
+                    bin_path = download_file(fw_ota_url, tmp_bin, timeout=60.0)
+                    source_desc = fw_ota_url
+                    target_ver = latest_ver
                 except Exception as exc:
                     return {"ok": False, "error": f"Could not download firmware from GitHub: {exc}"}
+
         if bin_path is None or not bin_path.exists():
             return {"ok": False, "error": "No firmware .bin found locally or in GitHub Releases."}
 
@@ -799,6 +1086,7 @@ class SproutApi:
             or self._settings.get("last_wifi_ip")
             or "sprout.local"
         )
+        log.info("Starting wireless OTA: target=v%s host=%s source=%s", target_ver, host, source_desc)
         self._ota_pause.set()
         time.sleep(0.4)
         try:
@@ -810,6 +1098,7 @@ class SproutApi:
                     timeout=(5, 50),
                 )
             if r.status_code != 200:
+                log.warning("OTA HTTP error (%s): %s %s", host, r.status_code, r.text)
                 return {"ok": False, "error": f"Cube returned HTTP {r.status_code}: {r.text}"}
             for _ in range(15):
                 time.sleep(1.0)
@@ -826,9 +1115,11 @@ class SproutApi:
             self.transport.poll_events_and_status()
             state = self.get_state()
             state["ok"] = True
-            state["ota_message"] = f"Updated Sprout wirelessly at {host}!"
+            state["ota_message"] = f"Updated Sprout wirelessly to v{target_ver} at {host}!"
+            log.info("Wireless OTA complete: target=v%s host=%s", target_ver, host)
             return state
         except Exception as exc:
+            log.warning("OTA failed (%s): %s", host, exc)
             return {"ok": False, "error": f"OTA failed ({host}): {exc}"}
         finally:
             self._ota_pause.clear()
@@ -853,10 +1144,11 @@ class SproutApi:
             elif hit.get("country"):
                 name_parts.append(hit["country"])
             city_label = ", ".join(name_parts)
-            self._settings["city"] = city_label
-            self._settings["lat"] = float(hit["latitude"])
-            self._settings["lon"] = float(hit["longitude"])
-            self._save_settings()
+            with self._settings_lock:
+                self._settings["city"] = city_label
+                self._settings["lat"] = float(hit["latitude"])
+                self._settings["lon"] = float(hit["longitude"])
+                self._save_settings()
 
             self._fetch_and_push_weather()
             self._last_weather_push = time.monotonic()

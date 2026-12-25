@@ -47,6 +47,7 @@ Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
     --paths (Join-Path $projDir "app") `
     --add-data "$(Join-Path $projDir 'app\ui');ui" `
     --add-data "$(Join-Path $projDir 'app\sprout.ico');." `
+    --add-data "$(Join-Path $distDir 'sprout-firmware.bin');." `
     --hidden-import "winrt.windows.media.control" `
     --hidden-import "winrt.windows.foundation" `
     --hidden-import "pystray._win32" `
@@ -70,6 +71,7 @@ if ($Install) {
     New-Item -ItemType Directory -Force -Path $installDir | Out-Null
     $installedExe = Join-Path $installDir "Sprout.exe"
     Copy-Item (Join-Path $distDir "Sprout.exe") $installedExe -Force
+    Copy-Item (Join-Path $distDir "sprout-firmware.bin") (Join-Path $installDir "sprout-firmware.bin") -Force
     Copy-Item (Join-Path $projDir "app\sprout.ico") (Join-Path $installDir "sprout.ico") -Force
 
     $wsh = New-Object -ComObject WScript.Shell

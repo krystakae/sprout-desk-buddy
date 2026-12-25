@@ -308,7 +308,7 @@ class SproutTransport:
                     if r.status_code == 200:
                         st = r.json()
                         self._wifi_fail_count = 0
-                        if ms > 500.0:
+                        if ms > 1200.0:
                             log.warning("Slow Wi-Fi poll %s: %.0fms (rssi=%s)", self._wifi_host, ms, st.get("wifi_rssi"))
                         self._ingest_status_unlocked(st)
                         return st

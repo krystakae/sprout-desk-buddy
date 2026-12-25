@@ -172,6 +172,7 @@ private:
 
         if (!_serverStarted) {
             setupRoutes();
+            _server.enableDelay(false);
             _server.begin();
             _serverStarted = true;
         }
@@ -225,7 +226,9 @@ private:
             HTTP_POST,
             [this]() {
                 addCors();
-                bool ok = !Update.hasError();
+                bool ok = _otaFinished && !Update.hasError();
+                _otaStarted = false;
+                _otaFinished = false;
                 _server.send(ok ? 200 : 500, "application/json",
                              ok ? "{\"ok\":true,\"message\":\"Updated! Rebooting Sprout...\"}"
                                 : "{\"ok\":false,\"message\":\"OTA update failed\"}");
@@ -237,23 +240,28 @@ private:
             [this]() {
                 HTTPUpload& upload = _server.upload();
                 if (upload.status == UPLOAD_FILE_START) {
-                    Update.begin(UPDATE_SIZE_UNKNOWN);
+                    _otaStarted = Update.begin(UPDATE_SIZE_UNKNOWN);
+                    _otaFinished = false;
                 } else if (upload.status == UPLOAD_FILE_WRITE) {
-                    if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+                    if (_otaStarted && Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
                         Update.printError(Serial);
                     }
                 } else if (upload.status == UPLOAD_FILE_END) {
-                    if (!Update.end(true)) {
+                    _otaFinished = _otaStarted && Update.end(true);
+                    if (!_otaFinished) {
                         Update.printError(Serial);
                     }
                 } else if (upload.status == UPLOAD_FILE_ABORTED) {
                     Update.abort();
+                    _otaStarted = false;
+                    _otaFinished = false;
                 }
             }
         );
     }
 
     void addCors() {
+        _server.client().setNoDelay(true);
         _server.sendHeader("Access-Control-Allow-Origin", "*");
         _server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
         _server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -287,6 +295,8 @@ private:
     WebServer _server{80};
     bool _mdnsStarted = false;
     bool _serverStarted = false;
+    bool _otaStarted = false;
+    bool _otaFinished = false;
     unsigned long _lastRetryMs = 0;
     unsigned long _lastClockCheckMs = 0;
 };

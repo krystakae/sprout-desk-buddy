@@ -65,6 +65,10 @@ void loadConfig() {
     cfg.tzOffsetSec = prefs.getInt("tz", -21600);
     cfg.pats = prefs.getUInt("pats", 0);
     cfg.accessory = (AccessoryPref)prefs.getUChar("acc", (uint8_t)AccessoryPref::Seasonal);
+    cfg.bdayMonth = prefs.getUChar("bmo", 0);
+    cfg.bdayDay = prefs.getUChar("bdy", 0);
+    cfg.doubleTapAction = prefs.getUChar("dtact", 0);
+    cfg.longPressAction = prefs.getUChar("lpact", 0);
     prefs.end();
 }
 
@@ -90,7 +94,17 @@ void saveConfig() {
     prefs.putInt("tz", cfg.tzOffsetSec);
     prefs.putUInt("pats", cfg.pats);
     prefs.putUChar("acc", (uint8_t)cfg.accessory);
+    prefs.putUChar("bmo", cfg.bdayMonth);
+    prefs.putUChar("bdy", cfg.bdayDay);
+    prefs.putUChar("dtact", cfg.doubleTapAction);
+    prefs.putUChar("lpact", cfg.longPressAction);
     prefs.end();
+}
+
+const char* modeToStr(ScreenMode m) {
+    if (m == ScreenMode::Clock) return "clock";
+    if (m == ScreenMode::Potions) return "potions";
+    return "pet";
 }
 
 void recordEvent(const char* evName) {
@@ -101,7 +115,7 @@ void recordEvent(const char* evName) {
     JsonDocument doc;
     doc["event"] = evName;
     doc["seq"] = rt.eventSeq;
-    doc["mode"] = (cfg.mode == ScreenMode::Clock) ? "clock" : "pet";
+    doc["mode"] = modeToStr(cfg.mode);
     doc["sleeping"] = rt.sleeping;
     doc["pats"] = cfg.pats;
     String out;
@@ -114,7 +128,7 @@ String buildStatusJson() {
     doc["event"] = "status";
     doc["name"] = cfg.name;
     doc["fw"] = FW_VERSION;
-    doc["mode"] = (cfg.mode == ScreenMode::Clock) ? "clock" : "pet";
+    doc["mode"] = modeToStr(cfg.mode);
     doc["theme"] = themeToName(cfg.theme);
     doc["mood"] = moodToName(rt.moodOverride);
     doc["time_preview"] = timeOverrideToName(rt.timeOverride);
@@ -130,6 +144,18 @@ String buildStatusJson() {
     doc["use_24h"] = cfg.use24h;
     doc["use_celsius"] = cfg.useCelsius;
     doc["pats"] = cfg.pats;
+    doc["friendship_level"] = friendshipLevel(cfg.pats);
+    doc["bday_month"] = cfg.bdayMonth;
+    doc["bday_day"] = cfg.bdayDay;
+    doc["double_tap_action"] = cfg.doubleTapAction;
+    doc["long_press_action"] = cfg.longPressAction;
+    doc["cpu_pct"] = rt.cpuPct;
+    doc["ram_pct"] = rt.ramPct;
+    doc["gpu_pct"] = rt.gpuPct;
+    doc["game_quiet"] = rt.gameQuiet;
+    doc["game_name"] = rt.gameName;
+    doc["event_label"] = rt.eventLabel;
+    doc["event_days"] = rt.eventDays;
     doc["wifi"] = rt.wifiConnected;
     doc["wifi_rssi"] = rt.wifiConnected ? WiFi.RSSI() : 0;
     doc["uptime_sec"] = (uint32_t)(millis() / 1000UL);
@@ -165,6 +191,8 @@ String buildStatusJson() {
     doc["media_playing"] = rt.mediaPlaying;
     doc["media_title"] = rt.mediaTitle;
     doc["media_artist"] = rt.mediaArtist;
+    doc["on_air"] = rt.onAir;
+    doc["on_air_app"] = rt.onAirApp;
     doc["event_seq"] = rt.eventSeq;
     doc["last_event"] = rt.lastEvent;
     doc["frame_us"] = rt.lastFrameUs;
@@ -223,11 +251,28 @@ void updateSleepSchedule() {
     if (!cfg.autoSleep || !rt.timeValid) return;
 
     bool schedSleep = isScheduledSleepTime();
+    if (!rt.scheduleInitialized) {
+        rt.scheduleInitialized = true;
+        rt.lastScheduledSleep = schedSleep;
+        if (!rt.manualSleepOverride && rt.sleeping != schedSleep) {
+            rt.sleeping = schedSleep;
+            if (schedSleep) {
+                rt.moodOverride = MoodOverride::Auto;
+                rt.timeOverride = TimeOverride::Auto;
+            }
+            applyBacklight();
+        }
+        return;
+    }
     if (schedSleep != rt.lastScheduledSleep) {
-        // Crossing a schedule boundary clears manual override
+        // Crossing a schedule boundary clears manual override and stale daytime previews at bedtime
         rt.lastScheduledSleep = schedSleep;
         rt.manualSleepOverride = false;
         rt.sleeping = schedSleep;
+        if (schedSleep) {
+            rt.moodOverride = MoodOverride::Auto;
+            rt.timeOverride = TimeOverride::Auto;
+        }
         applyBacklight();
     } else if (!rt.manualSleepOverride && rt.sleeping != schedSleep) {
         rt.sleeping = schedSleep;
@@ -282,8 +327,61 @@ String handleCommandJson(const String& raw, const char* transportName) {
 
     if (strcmp(cmd, "set_mode") == 0) {
         const char* m = doc["mode"] | "pet";
-        cfg.mode = (strcasecmp(m, "clock") == 0) ? ScreenMode::Clock : ScreenMode::Pet;
+        if (strcasecmp(m, "clock") == 0) cfg.mode = ScreenMode::Clock;
+        else if (strcasecmp(m, "potions") == 0) cfg.mode = ScreenMode::Potions;
+        else cfg.mode = ScreenMode::Pet;
         saveConfig();
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "set_name") == 0) {
+        const char* n = doc["name"] | "Sprout";
+        char clean[20] = "";
+        int j = 0;
+        for (int i = 0; n[i] != '\0' && j < (int)sizeof(clean) - 1; i++) {
+            if (n[i] >= 32 && n[i] <= 126) clean[j++] = n[i];
+        }
+        clean[j] = '\0';
+        while (j > 0 && clean[j - 1] == ' ') clean[--j] = '\0';
+        if (j == 0) strcpy(clean, "Sprout");
+        strncpy(cfg.name, clean, sizeof(cfg.name) - 1);
+        cfg.name[sizeof(cfg.name) - 1] = '\0';
+        saveConfig();
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "set_birthday") == 0) {
+        cfg.bdayMonth = constrain(doc["month"] | 0, 0, 12);
+        cfg.bdayDay = constrain(doc["day"] | 0, 0, 31);
+        saveConfig();
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "set_gestures") == 0) {
+        cfg.doubleTapAction = constrain(doc["double_tap"] | 0, 0, 3);
+        cfg.longPressAction = constrain(doc["long_press"] | 0, 0, 2);
+        saveConfig();
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "pc_stats") == 0) {
+        if (doc["cpu"].is<int>()) rt.cpuPct = (int8_t)constrain(doc["cpu"].as<int>(), 0, 100);
+        if (doc["ram"].is<int>()) rt.ramPct = (int8_t)constrain(doc["ram"].as<int>(), 0, 100);
+        if (doc["gpu"].is<int>()) rt.gpuPct = (int8_t)constrain(doc["gpu"].as<int>(), -1, 100);
+        if (doc["game_quiet"].is<bool>()) rt.gameQuiet = doc["game_quiet"].as<bool>();
+        if (doc["game_name"].is<const char*>()) {
+            const char* gn = doc["game_name"].as<const char*>();
+            strncpy(rt.gameName, gn, sizeof(rt.gameName) - 1);
+            rt.gameName[sizeof(rt.gameName) - 1] = '\0';
+        }
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "set_countdown") == 0) {
+        const char* lbl = doc["label"] | "";
+        strncpy(rt.eventLabel, lbl, sizeof(rt.eventLabel) - 1);
+        rt.eventLabel[sizeof(rt.eventLabel) - 1] = '\0';
+        rt.eventDays = (int16_t)constrain(doc["days"] | -1, -1, 9999);
         return buildStatusJson();
     }
 
@@ -351,6 +449,14 @@ String handleCommandJson(const String& raw, const char* transportName) {
         rt.mediaTitle[sizeof(rt.mediaTitle) - 1] = '\0';
         strncpy(rt.mediaArtist, a, sizeof(rt.mediaArtist) - 1);
         rt.mediaArtist[sizeof(rt.mediaArtist) - 1] = '\0';
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "on_air") == 0) {
+        rt.onAir = doc["active"] | false;
+        const char* app = doc["app"] | "";
+        strncpy(rt.onAirApp, app, sizeof(rt.onAirApp) - 1);
+        rt.onAirApp[sizeof(rt.onAirApp) - 1] = '\0';
         return buildStatusJson();
     }
 
@@ -540,21 +646,59 @@ void processSerial() {
     }
 }
 
+void toggleQuickFocusTimer() {
+    if (rt.timerRunning) {
+        rt.timerRunning = false;
+        rt.timerPaused = false;
+        rt.timerRemSec = 0;
+    } else {
+        strncpy(rt.timerLabel, "Focus", sizeof(rt.timerLabel) - 1);
+        rt.timerLabel[sizeof(rt.timerLabel) - 1] = '\0';
+        rt.timerTotalSec = 1500;
+        rt.timerRemSec = 1500;
+        rt.timerRunning = true;
+        rt.timerPaused = false;
+        rt.timerLastTickMs = millis();
+        rt.sleeping = false;
+        rt.manualSleepOverride = true;
+        applyBacklight();
+    }
+}
+
 void handleTouch() {
     TouchEvent ev = touchBtn.update();
     if (ev == TouchEvent::SingleTap) {
         triggerPetReaction(true);
     } else if (ev == TouchEvent::DoubleTap) {
-        cfg.mode = (cfg.mode == ScreenMode::Pet) ? ScreenMode::Clock : ScreenMode::Pet;
-        saveConfig();
+        if (cfg.doubleTapAction == 0) {
+            if (cfg.mode == ScreenMode::Pet) cfg.mode = ScreenMode::Clock;
+            else if (cfg.mode == ScreenMode::Clock) cfg.mode = ScreenMode::Potions;
+            else cfg.mode = ScreenMode::Pet;
+            saveConfig();
+        } else if (cfg.doubleTapAction == 1) {
+            cfg.mode = (cfg.mode == ScreenMode::Pet) ? ScreenMode::Clock : ScreenMode::Pet;
+            saveConfig();
+        } else if (cfg.doubleTapAction == 2) {
+            toggleQuickFocusTimer();
+        } else {
+            triggerPetReaction(true);
+            return;
+        }
         recordEvent("touch_double");
     } else if (ev == TouchEvent::LongPress) {
-        rt.sleeping = !rt.sleeping;
-        if (rt.sleeping) {
-            rt.moodOverride = MoodOverride::Auto;
+        if (cfg.longPressAction == 1) {
+            toggleQuickFocusTimer();
+        } else if (cfg.longPressAction == 2) {
+            cfg.mode = (cfg.mode == ScreenMode::Potions) ? ScreenMode::Pet : ScreenMode::Potions;
+            saveConfig();
+        } else {
+            rt.sleeping = !rt.sleeping;
+            if (rt.sleeping) {
+                rt.moodOverride = MoodOverride::Auto;
+            }
+            rt.manualSleepOverride = true;
+            applyBacklight();
         }
-        rt.manualSleepOverride = true;
-        applyBacklight();
         recordEvent("touch_hold");
     }
 }

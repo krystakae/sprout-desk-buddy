@@ -217,21 +217,34 @@ let state = {
     weekday: 0, month: 12, day: 22,
     timer_running: false, timer_paused: false, timer_rem: 0, timer_total: 1500, timer_label: "Focus",
     confetti: false, media_playing: false, media_title: "", media_artist: "",
+    on_air: false, on_air_app: "",
+    friendship_level: 1, bday_month: 0, bday_day: 0,
+    double_tap_action: 0, long_press_action: 0,
+    cpu_pct: 0, ram_pct: 0, gpu_pct: -1,
+    game_quiet: false, game_name: "", event_label: "", event_days: -1,
   },
   settings: {
     ui_theme: "dark", minimize_to_tray: true, win_notifications: true, now_playing_enabled: true,
+    on_air_enabled: true, game_quiet_enabled: true,
+    countdown_label: "", countdown_date: "", birthday_mmdd: "", outfits: [],
     manual_ip: "", city: "", nudge_enabled: false, nudge_interval_min: 60, nudge_kind: "alternate",
     reminders: [],
   },
   forecast: [],
   now_playing: { playing: false, title: "", artist: "" },
-  release: { current_version: "1.0.2", latest_version: "1.0.2", update_available: false },
+  on_air: { active: false, app: "", mic: false, cam: false },
+  system_stats: { cpu: 0, ram: 0, gpu: -1, fullscreen: false, game_name: "" },
+  release: { current_version: "1.1.0", latest_version: "1.1.0", update_available: false },
   usb_ports: [],
-  app_version: "1.0.2",
+  app_version: "1.1.0",
+  target_fw_version: "1.1.0",
+  cube_update_available: false,
   ota_bin_exists: true,
   start_with_windows: false,
 };
 let updateBannerDismissed = false;
+let updateDrawerOpen = false;
+let otaInProgress = false;
 
 let localHearts = [];
 let localHappyUntil = 0;
@@ -291,6 +304,9 @@ function applyState(next) {
   if (next.recent_event === "touch_tap") {
     spawnPreviewHearts(5);
     showToast("♥ You petted Sprout on the cube!");
+  } else if (next.recent_event === "timer_done") {
+    spawnPreviewHearts(7);
+    showToast("Focus complete! Great job!");
   }
   state = {
     connection: next.connection || state.connection,
@@ -298,9 +314,13 @@ function applyState(next) {
     settings: { ...state.settings, ...(next.settings || {}) },
     forecast: next.forecast ?? state.forecast,
     now_playing: next.now_playing ?? state.now_playing,
+    on_air: next.on_air ?? state.on_air,
+    system_stats: next.system_stats ?? state.system_stats,
     release: next.release ?? state.release,
     usb_ports: next.usb_ports ?? state.usb_ports,
     app_version: next.app_version ?? state.app_version,
+    target_fw_version: next.target_fw_version ?? state.target_fw_version,
+    cube_update_available: next.cube_update_available ?? state.cube_update_available,
     ota_bin_exists: next.ota_bin_exists ?? state.ota_bin_exists,
     start_with_windows: next.start_with_windows ?? state.start_with_windows,
   };
@@ -312,6 +332,7 @@ window.onSproutState = applyState;
 let _lastRemindersSig = "";
 let _lastForecastSig = "";
 let _lastPortsSig = "";
+let _lastOutfitsSig = "";
 let _gradCacheKey = "";
 let _gradCacheObj = null;
 let previewPaused = false;
@@ -347,8 +368,36 @@ function renderControls() {
   }
 
   // Quick controls & stats
-  document.getElementById("patCounter").textContent = `♥ ${d.pats || 0} pats`;
-  document.getElementById("btnToggleMode").textContent = d.mode === "clock" ? "🍄 Sprout View" : "🕒 Clock View";
+  const cubeFwPill = document.getElementById("cubeFwPill");
+  const cubeFw = d.fw ? String(d.fw) : "";
+  const targetFw = state.target_fw_version || state.app_version || "1.1.0";
+  if (c.connected && cubeFw) {
+    if (state.cube_update_available) {
+      cubeFwPill.textContent = `Cube v${cubeFw} -> v${targetFw}`;
+      cubeFwPill.title = `Cube firmware update available (v${targetFw})`;
+    } else {
+      cubeFwPill.textContent = `Cube v${cubeFw}`;
+      cubeFwPill.title = "Cube firmware is up to date";
+    }
+  } else {
+    cubeFwPill.textContent = "Cube offline";
+    cubeFwPill.title = "Connect cube over Wi-Fi or USB";
+  }
+  const pats = Number(d.pats || 0);
+  const fLvl = pats >= 500 ? 5 : (pats >= 250 ? 4 : (pats >= 100 ? 3 : (pats >= 25 ? 2 : 1)));
+  const patEl = document.getElementById("patCounter");
+  patEl.textContent = `Lv.${fLvl} · ♥ ${pats}`;
+  patEl.title = pats >= 500 ? "Max Friendship! Rainbow sparkle hearts unlocked!" : (pats >= 100 ? "Golden Crown unlocked! 500 pats unlocks Rainbow Hearts." : `${100 - pats} more pats to unlock Golden Crown`);
+  const curMode = d.mode || "pet";
+  document.getElementById("btnToggleMode").textContent = curMode === "pet" ? "🕒 Clock View" : (curMode === "clock" ? "🧪 Potions View" : "🍄 Pet View");
+  document.querySelectorAll("#viewPills .pill-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === curMode);
+  });
+  const crownBtn = document.getElementById("btnAccCrown");
+  if (crownBtn) {
+    crownBtn.classList.toggle("locked", pats < 100);
+    crownBtn.title = pats >= 100 ? "Golden Friendship Crown (Unlocked!)" : `Unlocks at 100 pats (${pats}/100)`;
+  }
   document.getElementById("btnToggleSleep").textContent = d.sleeping ? "☀ Wake Up" : "🌙 Tuck In";
 
   // Theme chips
@@ -393,6 +442,76 @@ function renderControls() {
   } else {
     document.getElementById("npTitle").textContent = "Nothing playing right now";
     document.getElementById("npArtist").textContent = "Play music in Spotify, YouTube, or any Windows app";
+  }
+
+  // Saved Outfits list (memoized)
+  const outfitEl = document.getElementById("outfitList");
+  const outfits = s.outfits || [];
+  const oSig = JSON.stringify(outfits);
+  if (oSig !== _lastOutfitsSig) {
+    _lastOutfitsSig = oSig;
+    if (outfits.length === 0) {
+      outfitEl.innerHTML = `<div class="helper" style="margin:2px 0 0;">Save your favorite cap + hat + view combo!</div>`;
+    } else {
+      outfitEl.innerHTML = outfits.map((o) => `
+        <span class="outfit-chip">
+          <button class="outfit-apply" data-id="${escapeHtml(o.id)}">${escapeHtml(o.name)}</button>
+          <button class="outfit-del" data-id="${escapeHtml(o.id)}" title="Delete outfit">✕</button>
+        </span>
+      `).join("");
+      outfitEl.querySelectorAll(".outfit-apply").forEach((b) => {
+        b.addEventListener("click", () => apiCall("apply_outfit", b.dataset.id));
+      });
+      outfitEl.querySelectorAll(".outfit-del").forEach((b) => {
+        b.addEventListener("click", () => apiCall("delete_outfit", b.dataset.id));
+      });
+    }
+  }
+
+  // Event Countdown inputs
+  const cdLbl = document.getElementById("inpCountdownLabel");
+  const cdDate = document.getElementById("inpCountdownDate");
+  if (document.activeElement !== cdLbl) cdLbl.value = s.countdown_label || "";
+  if (document.activeElement !== cdDate) cdDate.value = s.countdown_date || "";
+
+  // Game Auto-Quiet UI
+  document.getElementById("chkGameQuiet").checked = s.game_quiet_enabled !== false;
+  const sys = state.system_stats || {};
+  const gqTitle = document.getElementById("gameQuietTitle");
+  const gqSub = document.getElementById("gameQuietSub");
+  const gpuStr = (sys.gpu >= 0) ? `${sys.gpu}%` : "--";
+  if (sys.fullscreen) {
+    gqTitle.textContent = sys.game_name ? `Playing ${sys.game_name} (Quiet Mode)` : "Fullscreen Active (Quiet Mode)";
+    gqSub.textContent = `CPU ${sys.cpu || 0}% · RAM ${sys.ram || 0}% · GPU ${gpuStr}`;
+  } else {
+    gqTitle.textContent = "Not in a fullscreen game";
+    gqSub.textContent = `CPU ${sys.cpu || 0}% · RAM ${sys.ram || 0}% · GPU ${gpuStr}`;
+  }
+
+  // Pet name, birthday & gesture selects
+  const petNameEl = document.getElementById("inpPetName");
+  if (document.activeElement !== petNameEl) petNameEl.value = d.name || "Sprout";
+  const bmoEl = document.getElementById("selBdayMonth");
+  const bdyEl = document.getElementById("inpBdayDay");
+  if (document.activeElement !== bmoEl) bmoEl.value = String(d.bday_month || 0);
+  if (document.activeElement !== bdyEl) bdyEl.value = String(d.bday_day || 0);
+  const dtEl = document.getElementById("selDoubleTap");
+  const lpEl = document.getElementById("selLongPress");
+  if (document.activeElement !== dtEl) dtEl.value = String(d.double_tap_action || 0);
+  if (document.activeElement !== lpEl) lpEl.value = String(d.long_press_action || 0);
+
+  // On Air / Discord & Call UI
+  document.getElementById("chkOnAir").checked = s.on_air_enabled !== false;
+  const oa = state.on_air || {};
+  if (oa.active) {
+    document.getElementById("onAirTitle").textContent = `On Air - ${oa.app || "In a Call"}`;
+    const parts = [];
+    if (oa.mic) parts.push("Mic active");
+    if (oa.cam) parts.push("Camera active");
+    document.getElementById("onAirSub").textContent = parts.length ? parts.join(" · ") : "Detected active call on Windows";
+  } else {
+    document.getElementById("onAirTitle").textContent = "Not in a call right now";
+    document.getElementById("onAirSub").textContent = "Join Discord, Zoom, Teams, or any call to go On Air";
   }
 
   // Scheduled Daily Reminders list (memoized to avoid 2s DOM thrashing)
@@ -514,13 +633,37 @@ function renderControls() {
   document.getElementById("chkWinNotify").checked = s.win_notifications !== false;
   document.getElementById("chkMinTray").checked = s.minimize_to_tray !== false;
   document.getElementById("chkAutoStart").checked = Boolean(state.start_with_windows);
-  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.0.2"}`;
+  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.1.0"}`;
 
-  // GitHub Update Banner
+  // Top-Bar Update Button & GitHub/Cube Update Drawer
   const rel = state.release || {};
+  const hasAppUpdate = Boolean(rel.update_available);
+  const hasCubeUpdate = Boolean(state.cube_update_available);
+  const hasAnyUpdate = hasAppUpdate || hasCubeUpdate;
+
+  const btnTopUpdate = document.getElementById("btnTopUpdate");
+  btnTopUpdate.classList.toggle("has-update", hasAnyUpdate);
+  btnTopUpdate.textContent = hasAnyUpdate ? "⚡ Update!" : "⬇ Update";
+
   const banner = document.getElementById("updateBanner");
-  if (rel.update_available && !updateBannerDismissed) {
-    document.getElementById("updateBannerText").textContent = `✨ Sprout v${rel.latest_version} is available on GitHub!`;
+  const btnInstall = document.getElementById("btnInstallUpdate");
+  btnInstall.classList.toggle("hidden", !hasAppUpdate);
+
+  const bannerText = document.getElementById("updateBannerText");
+  const appVer = state.app_version || "1.1.0";
+  if (hasAppUpdate && hasCubeUpdate) {
+    bannerText.textContent = `✨ App v${rel.latest_version} & Cube v${targetFw} updates available!`;
+  } else if (hasAppUpdate) {
+    bannerText.textContent = `✨ Sprout App v${rel.latest_version} is available on GitHub! (Current: v${appVer})`;
+  } else if (hasCubeUpdate) {
+    bannerText.textContent = `⚡ Cube update available: v${cubeFw} -> v${targetFw}`;
+  } else if (c.connected && cubeFw) {
+    bannerText.textContent = `Sprout App v${appVer} · Cube v${cubeFw} (Up to date)`;
+  } else {
+    bannerText.textContent = `Sprout App v${appVer} · Cube offline (Bundled firmware ready)`;
+  }
+
+  if ((hasAnyUpdate && !updateBannerDismissed) || updateDrawerOpen) {
     banner.classList.remove("hidden");
   } else {
     banner.classList.add("hidden");
@@ -763,8 +906,37 @@ function computeAnim(d, nowMs, nowDate) {
   const glanceSlot = Math.floor(nowMs / 4500) % 5;
   const glanceX = (glanceSlot === 1) ? -2 : (glanceSlot === 3 ? 2 : 0);
 
+  const isOnAir = (Boolean(d.on_air) || mood === "on_air") && !isSleeping;
   const isDancing = (Boolean(d.media_playing) || mood === "dancing") && !isSleeping && !isTornado && !isWindy;
   const danceSwayX = isDancing ? Math.trunc(Math.sin(tSec * 6.5) * 5.0) : 0;
+
+  const curMonth = d.month || (nowDate.getMonth() + 1);
+  const curDay = d.day || nowDate.getDate();
+  const isBirthday = Boolean(Number(d.bday_month) > 0 && Number(d.bday_month) === curMonth && Number(d.bday_day) === curDay);
+  const isDecember = (curMonth === 12);
+  const isSpringSakura = (curMonth === 3 || curMonth === 4);
+  const isAutumnLeaves = (curMonth === 10);
+  const isNewYears = (curMonth === 12 && curDay === 31) || (curMonth === 1 && curDay === 1);
+  const rainbowHearts = Number(d.pats || 0) >= 500;
+
+  const calmIdle = !isSleeping && !isHappy && !isDancing && !isOnAir &&
+    !isFocusing && !isTornado && !isStormy && !isWindy && !isRainy;
+  const actSlot = Math.floor(nowMs / 14000) % 6;
+  let idleActivity = 0;
+  if (calmIdle) {
+    if (actSlot === 1) idleActivity = 1;
+    else if (actSlot === 3) idleActivity = 2;
+    else if (actSlot === 5) idleActivity = 3;
+  }
+
+  const visSlot = Math.floor(nowMs / 16000) % 8;
+  let visitorKind = 0;
+  if (!isTornado && !isStormy && !isWindy) {
+    if (isNight && visSlot === 2) visitorKind = 4;
+    else if (!isNight && visSlot === 1) visitorKind = 1;
+    else if (!isSleeping && visSlot === 4) visitorKind = 2;
+    else if (visSlot === 6) visitorKind = 3;
+  }
 
   let bobY = 0;
   let squashX = 0;
@@ -793,7 +965,9 @@ function computeAnim(d, nowMs, nowDate) {
     isNight, isDusk, isMorning, isSleeping, isHappy,
     isRainy, isStormy, isTornado, isWindy, lightningActive,
     isSnowy, isSunnyWarm, isChilly, isCloudy,
-    isBlinking, hasBubble, isFocusing, isConfetti, isDancing,
+    isBlinking, hasBubble, isFocusing, isConfetti, isDancing, isOnAir,
+    isBirthday, isDecember, isSpringSakura, isAutumnLeaves, isNewYears, rainbowHearts,
+    idleActivity, visitorKind,
     activeAcc, alertKind,
     glanceX, bobY, squashX, shiverX, danceSwayX,
     tSec, skyTop, skyBot,
@@ -871,17 +1045,76 @@ function drawMusicNote(cx, cy, col) {
   cDraw.drawLine(cx + 3, cy - 4, cx + 7, cy - 2, col);
 }
 
+function drawHeadphones(x, capX, capY, faceY, mini) {
+  const bandCol = [46, 48, 58];
+  const cupOuter = [40, 42, 52];
+  const cupPad = [82, 86, 98];
+  const accent = [228, 72, 78];
+
+  if (mini) {
+    let prevX = capX - 22;
+    let prevY = capY + 2;
+    for (let i = 1; i <= 14; i++) {
+      const a = Math.PI + (Math.PI * i) / 14.0;
+      const px = capX + Math.round(Math.cos(a) * 22.0);
+      const py = capY + 2 + Math.round(Math.sin(a) * 12.0);
+      cDraw.drawLine(prevX, prevY, px, py, bandCol);
+      cDraw.drawLine(prevX, prevY - 1, px, py - 1, bandCol);
+      prevX = px;
+      prevY = py;
+    }
+    cDraw.fillRoundRect(capX - 25, capY - 3, 5, 9, 2, cupOuter);
+    cDraw.fillRoundRect(capX + 20, capY - 3, 5, 9, 2, cupOuter);
+    cDraw.fillRect(capX - 24, capY - 1, 2, 5, accent);
+    cDraw.fillRect(capX + 22, capY - 1, 2, 5, accent);
+    cDraw.drawLine(capX - 22, capY + 5, x - 5, faceY + 3, bandCol);
+    cDraw.fillCircle(x - 4, faceY + 3, 1, accent);
+    return;
+  }
+
+  const cy = capY + 2;
+  for (let t = 0; t < 4; t++) {
+    let prevX = capX - (46 + (t === 3 ? 1 : 0));
+    let prevY = cy;
+    for (let i = 1; i <= 18; i++) {
+      const a = Math.PI + (Math.PI * i) / 18.0;
+      const px = capX + Math.round(Math.cos(a) * (46.0 + (t === 3 ? 1.0 : 0.0)));
+      const py = cy + Math.round(Math.sin(a) * (23.0 + t * 0.8));
+      cDraw.drawLine(prevX, prevY, px, py, (t === 2) ? cupPad : bandCol);
+      prevX = px;
+      prevY = py;
+    }
+  }
+  cDraw.fillRoundRect(capX - 14, capY - 24, 28, 5, 2, cupOuter);
+  cDraw.fillRoundRect(capX - 11, capY - 23, 22, 2, 1, cupPad);
+
+  cDraw.fillRoundRect(capX - 51, capY - 6, 10, 19, 4, cupOuter);
+  cDraw.fillRoundRect(capX - 44, capY - 4, 4, 15, 2, cupPad);
+  cDraw.fillRoundRect(capX - 49, capY - 1, 3, 9, 1, accent);
+
+  cDraw.fillRoundRect(capX + 41, capY - 6, 10, 19, 4, cupOuter);
+  cDraw.fillRoundRect(capX + 40, capY - 4, 4, 15, 2, cupPad);
+  cDraw.fillRoundRect(capX + 46, capY - 1, 3, 9, 1, accent);
+
+  cDraw.drawLine(capX - 46, capY + 10, capX - 34, faceY + 8, bandCol);
+  cDraw.drawLine(capX - 45, capY + 10, capX - 33, faceY + 8, bandCol);
+  cDraw.drawLine(capX - 34, faceY + 8, x - 11, faceY + 10, bandCol);
+  cDraw.drawLine(capX - 34, faceY + 9, x - 11, faceY + 11, bandCol);
+  cDraw.fillCircle(x - 9, faceY + 10, 2, accent);
+}
+
 function drawSleepingSproutInDoor(cx, cy, pal, anim) {
   const by = cy + anim.bobY;
   // Cozy stem/face peeking up
   cDraw.fillRoundRect(cx - 12, by - 4, 24, 18, 8, pal.stemMain);
 
-  // Sprout's cozy mushroom cap tilted gently
-  cDraw.fillEllipse(cx, by - 10, 19, 12, pal.capDark);
-  cDraw.fillEllipse(cx, by - 12, 18, 11, pal.capMain);
-  cDraw.fillCircle(cx - 7, by - 14, 3, pal.capSpot);
-  cDraw.fillCircle(cx + 6, by - 15, 3, pal.capSpot);
-  cDraw.fillCircle(cx + 1, by - 19, 2, pal.capSpot);
+  // Sprout's cozy mushroom cap sitting snugly with slim underside gills
+  cDraw.fillEllipse(cx, by - 6, 17, 3, pal.capUnder);
+  cDraw.fillEllipse(cx, by - 11, 20, 9, pal.capDark);
+  cDraw.fillEllipse(cx, by - 12, 19, 8, pal.capMain);
+  cDraw.fillCircle(cx - 8, by - 13, 3, pal.capSpot);
+  cDraw.fillCircle(cx + 7, by - 14, 3, pal.capSpot);
+  cDraw.fillCircle(cx, by - 17, 2, pal.capSpot);
 
   // Peaceful closed sleeping eyes (u  u)
   cDraw.drawLine(cx - 7, by + 1, cx - 3, by + 1, pal.eyeDark);
@@ -997,6 +1230,22 @@ function drawLogHome(pal, anim) {
   cDraw.fillEllipse(209, 105, 5, 4, pal.capHighlight);
   cDraw.drawPixel(209, 104, pal.capSpot);
 
+  // Twinkling December fairy lights strung across the mossy log home
+  if (anim.isDecember) {
+    const kFairyCols = [[255, 224, 118], [244, 92, 92], [118, 224, 134], [126, 206, 255]];
+    cDraw.drawLine(132, 124, 156, 130, [56, 62, 54]);
+    cDraw.drawLine(156, 130, 182, 125, [56, 62, 54]);
+    cDraw.drawLine(182, 125, 206, 131, [56, 62, 54]);
+    cDraw.drawLine(206, 131, 226, 125, [56, 62, 54]);
+    const lxs = [136, 150, 165, 180, 195, 210, 223];
+    const lys = [126, 130, 129, 126, 129, 131, 127];
+    const nowMs = performance.now();
+    for (let i = 0; i < 7; i++) {
+      const twinkle = ((Math.floor(nowMs / 420) + i) % 3) !== 0;
+      cDraw.fillCircle(lxs[i], lys[i], twinkle ? 2 : 1, twinkle ? kFairyCols[i % 4] : [110, 106, 94]);
+    }
+  }
+
   // Sleeping Sprout tucked inside doorway
   if (anim.isSleeping) {
     drawSleepingSproutInDoor(doorX, doorTopY + 26, pal, anim);
@@ -1083,14 +1332,15 @@ function drawSproutScaled(cx, cy, sc, pal, panicked, running, tSec) {
   cDraw.fillCircle(x + Math.trunc(sw / 2) + S(2), panicked ? (y - S(6) - kick) : (y + S(8) + Math.trunc(kick / 2)), S(5), pal.stemMain);
 
   const capTilt = panicked ? S(4) : (running ? -S(3) : 0);
-  const capY = y - S(28);
-  cDraw.fillEllipse(x + capTilt, capY + S(3), S(44), S(24), pal.capDark);
-  cDraw.fillEllipse(x + capTilt, capY, S(43), S(23), pal.capMain);
+  const capY = y - S(27);
+  cDraw.fillEllipse(x + capTilt, y - S(8), S(36), S(5), pal.capUnder);
+  cDraw.fillEllipse(x + capTilt, capY + S(2), S(45), S(20), pal.capDark);
+  cDraw.fillEllipse(x + capTilt, capY, S(43), S(19), pal.capMain);
   cDraw.fillEllipse(x + capTilt - S(19), capY - S(2), S(7), S(5), pal.capSpot);
   cDraw.fillEllipse(x + capTilt + S(18), capY - S(3), S(8), S(6), pal.capSpot);
-  cDraw.fillEllipse(x + capTilt, capY - S(13), S(8), S(5), pal.capSpot);
+  cDraw.fillEllipse(x + capTilt, capY - S(11), S(8), S(5), pal.capSpot);
 
-  const fy = y + S(4);
+  const fy = y + S(7);
   const ex = S(8);
   cDraw.fillEllipse(x - S(14), fy + S(5), S(4), S(2), pal.blush);
   cDraw.fillEllipse(x + S(14), fy + S(5), S(4), S(2), pal.blush);
@@ -1173,6 +1423,19 @@ function drawAccessory(x, capY, acc, pal, tSec) {
     cDraw.fillRoundRect(x - 25, by - 3, 50, 9, 5, fluff);
     const pomX = x + 16 + Math.trunc(Math.sin(tSec * 2.6) * 1.5);
     cDraw.fillCircle(pomX, by - 21, 6, fluff);
+  } else if (acc === "crown") {
+    const cy = capY - 21;
+    const gold = [250, 206, 78];
+    const goldDark = [204, 154, 44];
+    cDraw.fillRect(x - 16, cy - 2, 32, 9, goldDark);
+    cDraw.fillRect(x - 15, cy - 1, 30, 7, gold);
+    cDraw.fillTriangle(x - 16, cy - 2, x - 6, cy - 2, x - 14, cy - 15, gold);
+    cDraw.fillTriangle(x - 6, cy - 2, x + 6, cy - 2, x, cy - 18, gold);
+    cDraw.fillTriangle(x + 6, cy - 2, x + 16, cy - 2, x + 14, cy - 15, gold);
+    cDraw.fillCircle(x, cy + 2, 2, [244, 88, 108]);
+    cDraw.fillCircle(x - 9, cy + 2, 1.2, [104, 212, 248]);
+    cDraw.fillCircle(x + 9, cy + 2, 1.2, [132, 224, 146]);
+    cDraw.fillCircle(x, cy - 18, 2, [255, 242, 174]);
   }
 }
 
@@ -1180,22 +1443,26 @@ function drawSproutAwake(cx, baseY, pal, anim, d, mini) {
   if (mini) {
     const x = cx + anim.shiverX + anim.danceSwayX;
     const y = baseY + anim.bobY;
-    cDraw.fillEllipse(x, baseY + 12, 16, 4, pal.mossDark);
-    // Stem
-    cDraw.fillRoundRect(x - 11, y - 8, 22, 20, 8, pal.stemMain);
+    cDraw.fillEllipse(x, baseY + 14, 16, 4, pal.mossDark);
+    // Stem with subtle shadow
+    cDraw.fillRoundRect(x - 12, y - 5, 24, 19, 7, pal.stemShadow);
+    cDraw.fillRoundRect(x - 11, y - 6, 22, 19, 7, pal.stemMain);
     // Feet
     const beatSide = Math.sin(anim.tSec * 6.5) > 0.0;
     const mLiftL = anim.isDancing ? (beatSide ? -2 : 0) : 0;
     const mLiftR = anim.isDancing ? (beatSide ? 0 : -2) : 0;
-    cDraw.fillCircle(x - 6, y + 11 + mLiftL, 3, pal.stemShadow);
-    cDraw.fillCircle(x + 6, y + 11 + mLiftR, 3, pal.stemShadow);
-    // Cap
+    cDraw.fillCircle(x - 6, y + 12 + mLiftL, 3, pal.stemShadow);
+    cDraw.fillCircle(x + 6, y + 12 + mLiftR, 3, pal.stemShadow);
+    // Slim tucked-in underside gills separating cap and face
     const mCapX = x + (anim.isDancing ? Math.trunc(anim.danceSwayX / 2) : 0);
-    cDraw.fillEllipse(mCapX, y - 13, 22, 14, pal.capDark);
-    cDraw.fillEllipse(mCapX, y - 15, 21, 13, pal.capMain);
-    cDraw.fillCircle(mCapX - 9, y - 17, 3, pal.capSpot);
-    cDraw.fillCircle(mCapX + 8, y - 18, 3, pal.capSpot);
-    cDraw.fillCircle(mCapX, y - 22, 2, pal.capSpot);
+    const mCapY = y - 15;
+    cDraw.fillEllipse(mCapX, y - 6, 18, 3, pal.capUnder);
+    // Smooth plump mini mushroom cap dome
+    cDraw.fillEllipse(mCapX, mCapY + 1, 23, 11, pal.capDark);
+    cDraw.fillEllipse(mCapX, mCapY, 22, 10, pal.capMain);
+    cDraw.fillCircle(mCapX - 10, mCapY - 2, 3, pal.capSpot);
+    cDraw.fillCircle(mCapX + 9, mCapY - 2, 3, pal.capSpot);
+    cDraw.fillCircle(mCapX, mCapY - 6, 2, pal.capSpot);
     if (anim.isDancing) {
       const nCols = [[254, 216, 118], [248, 134, 168]];
       for (let i = 0; i < 2; i++) {
@@ -1205,28 +1472,32 @@ function drawSproutAwake(cx, baseY, pal, anim, d, mini) {
         drawMusicNote(nx, ny, nCols[i]);
       }
     }
-    // Face
+    // Face cleanly centered below gills and above base
+    const mFaceY = y + 3;
     if (anim.isSleeping) {
-      cDraw.drawFastHLine(x - 7, y - 1, 4, pal.eyeDark);
-      cDraw.drawFastHLine(x + 3, y - 1, 4, pal.eyeDark);
-      cDraw.drawText("z", x + 18, y - 22 - Math.trunc((anim.tSec * 8.0) % 10.0), pal.clockSubtext, 13, "600", "center", "middle");
+      cDraw.drawFastHLine(x - 7, mFaceY, 4, pal.eyeDark);
+      cDraw.drawFastHLine(x + 3, mFaceY, 4, pal.eyeDark);
+      cDraw.drawText("z", x + 18, mCapY - 9 - Math.trunc((anim.tSec * 8.0) % 10.0), pal.clockSubtext, 13, "600", "center", "middle");
     } else if (anim.isHappy) {
-      cDraw.drawLine(x - 7, y, x - 5, y - 2, pal.eyeDark);
-      cDraw.drawLine(x - 5, y - 2, x - 3, y, pal.eyeDark);
-      cDraw.drawLine(x + 3, y, x + 5, y - 2, pal.eyeDark);
-      cDraw.drawLine(x + 5, y - 2, x + 7, y, pal.eyeDark);
+      cDraw.drawLine(x - 7, mFaceY + 1, x - 5, mFaceY - 1, pal.eyeDark);
+      cDraw.drawLine(x - 5, mFaceY - 1, x - 3, mFaceY + 1, pal.eyeDark);
+      cDraw.drawLine(x + 3, mFaceY + 1, x + 5, mFaceY - 1, pal.eyeDark);
+      cDraw.drawLine(x + 5, mFaceY - 1, x + 7, mFaceY + 1, pal.eyeDark);
     } else if (anim.isBlinking) {
-      cDraw.drawFastHLine(x - 7, y - 1, 4, pal.eyeDark);
-      cDraw.drawFastHLine(x + 3, y - 1, 4, pal.eyeDark);
+      cDraw.drawFastHLine(x - 7, mFaceY, 4, pal.eyeDark);
+      cDraw.drawFastHLine(x + 3, mFaceY, 4, pal.eyeDark);
     } else {
-      cDraw.fillCircle(x - 5, y - 1, 2, pal.eyeDark);
-      cDraw.fillCircle(x + 5, y - 1, 2, pal.eyeDark);
-      cDraw.drawPixel(x - 6, y - 2, WHITE);
-      cDraw.drawPixel(x + 4, y - 2, WHITE);
+      cDraw.fillCircle(x - 5, mFaceY, 2, pal.eyeDark);
+      cDraw.fillCircle(x + 5, mFaceY, 2, pal.eyeDark);
+      cDraw.drawPixel(x - 6, mFaceY - 1, WHITE);
+      cDraw.drawPixel(x + 4, mFaceY - 1, WHITE);
     }
-    cDraw.fillEllipse(x - 8, y + 2, 2, 1, pal.blush);
-    cDraw.fillEllipse(x + 8, y + 2, 2, 1, pal.blush);
-    cDraw.drawFastHLine(x - 1, y + 3, 3, pal.eyeDark);
+    cDraw.fillEllipse(x - 8, mFaceY + 3, 2, 1, pal.blush);
+    cDraw.fillEllipse(x + 8, mFaceY + 3, 2, 1, pal.blush);
+    cDraw.drawFastHLine(x - 1, mFaceY + 4, 3, pal.eyeDark);
+    if (anim.isOnAir) {
+      drawHeadphones(x, mCapX, mCapY, mFaceY, true);
+    }
     return;
   }
 
@@ -1249,9 +1520,9 @@ function drawSproutAwake(cx, baseY, pal, anim, d, mini) {
   cDraw.fillEllipse(x - 11, y + 30 + footLiftL, 7, 5, pal.stemShadow);
   cDraw.fillEllipse(x + 11, y + 30 + footLiftR, 7, 5, pal.stemShadow);
 
-  // Plump kawaii cream stem body
-  cDraw.fillRoundRect(x - 24 - sx, y - 12, 48 + sx * 2, 42, 18, pal.stemShadow);
-  cDraw.fillRoundRect(x - 22 - sx, y - 14, 44 + sx * 2, 39, 17, pal.stemMain);
+  // Plump sculpted kawaii cream stem body
+  cDraw.fillRoundRect(x - 22 - sx, y - 12, 44 + sx * 2, 41, 16, pal.stemShadow);
+  cDraw.fillRoundRect(x - 20 - sx, y - 13, 40 + sx * 2, 38, 15, pal.stemMain);
 
   // Little stubby kawaii arms
   if (anim.isTornado) {
@@ -1277,46 +1548,57 @@ function drawSproutAwake(cx, baseY, pal, anim, d, mini) {
     cDraw.fillCircle(x + 24 + sx, y + 12, 5, pal.stemMain);
   }
 
-  // Cozy knit scarf when chilly or snowy
+  // Cozy knit scarf when chilly or snowy (sits cleanly below smile and above feet)
   if (anim.isChilly) {
-    cDraw.fillRoundRect(x - 23 - sx, y + 14, 46 + sx * 2, 8, 4, pal.scarfA);
-    for (let rx = x - 16; rx <= x + 16; rx += 8) {
-      cDraw.fillRect(rx, y + 14, 3, 8, pal.scarfB);
+    cDraw.fillRoundRect(x - 22 - sx, y + 19, 44 + sx * 2, 7, 3, pal.scarfA);
+    for (let rx = x - 15; rx <= x + 15; rx += 8) {
+      cDraw.fillRect(rx, y + 19, 3, 7, pal.scarfB);
     }
-    cDraw.fillRoundRect(x + 8, y + 18, 9, 14, 3, pal.scarfA);
-    cDraw.fillRect(x + 8, y + 24, 9, 3, pal.scarfB);
+    cDraw.fillRoundRect(x + 8, y + 22, 9, 11, 3, pal.scarfA);
+    cDraw.fillRect(x + 8, y + 27, 9, 3, pal.scarfB);
   }
 
-  // Cap underside gills
+  // Slim tucked-in underside gills with subtle rib ticks
   const capX = x + (anim.isDancing ? Math.trunc(anim.danceSwayX / 2) : 0);
-  cDraw.fillEllipse(capX, y - 20, 41 + sx, 11, pal.capUnder);
+  cDraw.fillEllipse(capX, y - 8, 38 + sx, 6, pal.capUnder);
+  for (let gi = -24; gi <= 24; gi += 12) {
+    cDraw.drawLine(capX + gi, y - 6, capX + Math.trunc((gi * 4) / 5), y - 11, pal.stemShadow);
+  }
 
-  // Big kawaii mushroom cap dome
-  const capY = y - 31;
-  cDraw.fillEllipse(capX, capY + 4, 46 + sx, 26, pal.capDark);
-  cDraw.fillEllipse(capX, capY, 45 + sx, 25, pal.capMain);
+  // Smooth plump single-curve mushroom cap dome (sits snugly above eyes)
+  const capY = y - 27;
+  cDraw.fillEllipse(capX, capY + 2, 47 + sx, 22, pal.capDark);
+  cDraw.fillEllipse(capX, capY, 45 + sx, 21, pal.capMain);
   // Top soft highlight
-  cDraw.fillEllipse(capX - 8, capY - 11, 24, 9, pal.capHighlight);
+  cDraw.fillEllipse(capX - 7, capY - 10, 22, 8, pal.capHighlight);
 
   // Cute cream toadstool spots
-  cDraw.fillEllipse(capX - 22, capY - 2, 8, 6, pal.capSpot);
-  cDraw.fillEllipse(capX + 20, capY - 4, 9, 7, pal.capSpot);
-  cDraw.fillEllipse(capX - 2, capY - 14, 10, 6, pal.capSpot);
-  cDraw.fillCircle(capX + 31, capY + 6, 4, pal.capSpot);
-  cDraw.fillCircle(capX - 32, capY + 7, 4, pal.capSpot);
+  cDraw.fillEllipse(capX - 24, capY - 2, 8, 6, pal.capSpot);
+  cDraw.fillEllipse(capX + 22, capY - 3, 9, 6, pal.capSpot);
+  cDraw.fillEllipse(capX - 1, capY - 12, 9, 6, pal.capSpot);
+  cDraw.fillCircle(capX + 34, capY + 5, 4, pal.capSpot);
+  cDraw.fillCircle(capX - 35, capY + 5, 4, pal.capSpot);
 
   // Seasonal / Custom Accessory perched atop Sprout's cap
   if (!anim.isRainy) {
-    drawAccessory(capX, capY, anim.activeAcc, pal, anim.tSec);
+    if (anim.isBirthday) {
+      const py = capY - 19;
+      cDraw.fillTriangle(capX - 13, py, capX + 13, py, capX, py - 24, [248, 134, 172]);
+      cDraw.drawLine(capX - 9, py - 7, capX + 8, py - 7, [254, 232, 126]);
+      cDraw.drawLine(capX - 5, py - 14, capX + 4, py - 14, [138, 222, 248]);
+      cDraw.fillCircle(capX, py - 25, 3, [255, 238, 134]);
+    } else {
+      drawAccessory(capX, capY, anim.activeAcc, pal, anim.tSec);
+    }
   }
 
-  // Expressive Kawaii Face
-  const faceY = y + 4;
+  // Expressive Kawaii Face (cleanly below mushroom cap gills and above base)
+  const faceY = y + 7;
   const gx = anim.glanceX;
 
   // Rosy blush cheeks
-  cDraw.fillEllipse(x - 16, faceY + 7, 5, 3, pal.blush);
-  cDraw.fillEllipse(x + 16, faceY + 7, 5, 3, pal.blush);
+  cDraw.fillEllipse(x - 15, faceY + 6, 5, 3, pal.blush);
+  cDraw.fillEllipse(x + 15, faceY + 6, 5, 3, pal.blush);
 
   if (anim.isTornado || anim.lightningActive) {
     // Startled wide O_O eyes
@@ -1387,6 +1669,43 @@ function drawSproutAwake(cx, baseY, pal, anim, d, mini) {
       cDraw.drawCircle(x + 9, faceY, 7, rim);
       cDraw.drawFastHLine(x - 2, faceY, 5, rim);
     }
+  }
+
+  // Cozy headset & boom mic during "On Air" / Discord & Call Mode
+  if (anim.isOnAir) {
+    drawHeadphones(x, capX, capY, faceY, false);
+  }
+
+  // Idle Mini-Activities (tea, tiny book, watering wildflowers)
+  if (anim.idleActivity === 1) {
+    const mx = x + 28, my = y + 6;
+    cDraw.fillRoundRect(mx, my, 12, 12, 2, [246, 236, 214]);
+    cDraw.drawRoundRect(mx + 10, my + 2, 5, 7, 2, [246, 236, 214]);
+    cDraw.fillRect(mx + 2, my + 1, 8, 3, [168, 114, 72]);
+    for (let i = 0; i < 2; i++) {
+      const p = (anim.tSec * 0.65 + i * 0.5) % 1.0;
+      const sx2 = mx + 4 + i * 4 + Math.trunc(Math.sin(p * 6.0 + i) * 2.0);
+      const sy2 = my - 2 - Math.trunc(p * 12.0);
+      cDraw.fillCircle(sx2, sy2, 1.3, [244, 244, 240]);
+    }
+  } else if (anim.idleActivity === 2) {
+    const bx = x - 14, by = y + 16;
+    cDraw.fillRoundRect(bx - 1, by - 1, 30, 14, 2, [138, 86, 62]);
+    cDraw.fillRect(bx + 1, by + 1, 12, 10, [254, 248, 232]);
+    cDraw.fillRect(bx + 15, by + 1, 12, 10, [250, 242, 224]);
+    cDraw.drawFastVLine(bx + 14, by + 1, 10, [164, 134, 108]);
+    cDraw.drawFastHLine(bx + 3, by + 4, 8, [142, 128, 112]);
+    cDraw.drawFastHLine(bx + 3, by + 7, 7, [142, 128, 112]);
+    cDraw.drawFastHLine(bx + 17, by + 4, 8, [142, 128, 112]);
+  } else if (anim.idleActivity === 3) {
+    const wx = x + 28, wy = y + 9;
+    cDraw.fillRoundRect(wx, wy, 12, 10, 2, [136, 178, 168]);
+    cDraw.drawLine(wx + 11, wy + 5, wx + 18, wy + 1, [136, 178, 168]);
+    cDraw.drawLine(wx + 11, wy + 6, wx + 18, wy + 2, [136, 178, 168]);
+    cDraw.drawLine(wx + 18, wy + 1, wx + 20, wy + 4, [104, 148, 138]);
+    const dOff = Math.trunc(((anim.tSec * 2.5) % 1.0) * 14.0);
+    cDraw.fillCircle(wx + 20, wy + 6 + dOff, 1.3, [120, 206, 250]);
+    cDraw.fillCircle(wx + 23, wy + 9 + Math.trunc(dOff / 2), 1.3, [120, 206, 250]);
   }
 
   // Cute green forest leaf umbrella when rainy
@@ -1537,6 +1856,28 @@ function drawPetScene(d, pal, anim, nowMs) {
   // 5. Little Mossy Log Home
   drawLogHome(pal, anim);
 
+  // Rare Woodland Visitors: Robin perched on mossy roof
+  if (anim.visitorKind === 3) {
+    const rx = 172;
+    const ry = 104 + (Math.sin(anim.tSec * 3.0) > 0.7 ? -2 : 0);
+    cDraw.fillEllipse(rx, ry, 7, 5, [98, 76, 64]);
+    cDraw.fillEllipse(rx - 2, ry + 1, 4, 3, [228, 108, 78]);
+    cDraw.fillCircle(rx - 5, ry - 4, 4, [98, 76, 64]);
+    cDraw.drawPixel(rx - 7, ry - 4, WHITE);
+    cDraw.fillTriangle(rx - 9, ry - 4, rx - 12, ry - 3, rx - 9, ry - 2, [244, 194, 78]);
+  }
+
+  // Birthday Cake Slice sitting next to Sprout
+  if (anim.isBirthday && !anim.isSleeping) {
+    const kx = 126, ky = 202;
+    cDraw.fillEllipse(kx, ky + 7, 13, 4, pal.mossDark);
+    cDraw.fillRoundRect(kx - 10, ky - 2, 20, 9, 2, [254, 240, 212]);
+    cDraw.fillRect(kx - 10, ky + 1, 20, 2, [248, 146, 174]);
+    cDraw.fillRect(kx - 1, ky - 10, 3, 8, [252, 212, 118]);
+    const fl = (Math.floor(nowMs / 160) % 2) === 0;
+    cDraw.fillCircle(kx, ky - 12, fl ? 3 : 2, [255, 196, 72]);
+  }
+
   // 6. Awake Sprout OR Windy fly-away & run-back skit
   if (!anim.isSleeping) {
     if (anim.isWindy && !anim.isHappy) {
@@ -1568,6 +1909,30 @@ function drawPetScene(d, pal, anim, nowMs) {
   }
 
   // 7. Weather & Magic foreground particles
+  if (anim.isNewYears && anim.isNight) {
+    const kFwCols = [[255, 224, 114], [248, 114, 152], [126, 216, 255], [168, 244, 142]];
+    for (let f = 0; f < 2; f++) {
+      const fp = (anim.tSec * 0.45 + f * 0.5) % 1.0;
+      const fcx = f === 0 ? 78 : 162;
+      const fcy = f === 0 ? 44 : 56;
+      const rad = 4 + Math.trunc(fp * 20.0);
+      const col = kFwCols[Math.trunc(anim.tSec * 0.5 + f) % 4];
+      if (fp < 0.78) {
+        for (let a = 0; a < 8; a++) {
+          const ang = a * 0.7854;
+          cDraw.fillCircle(fcx + Math.trunc(Math.cos(ang) * rad), fcy + Math.trunc(Math.sin(ang) * rad), 1.4, col);
+        }
+      }
+    }
+  }
+  if (anim.visitorKind === 4 && anim.isNight) {
+    const sp = (anim.tSec * 0.35) % 1.0;
+    const sx2 = 220 - Math.trunc(sp * 190.0);
+    const sy2 = 22 + Math.trunc(sp * 48.0);
+    cDraw.drawLine(sx2, sy2, sx2 + 24, sy2 - 6, [255, 246, 204]);
+    cDraw.fillCircle(sx2, sy2, 2, WHITE);
+  }
+
   if (anim.isWindy) {
     const gustCol = [242, 248, 246];
     for (let i = 0; i < 6; i++) {
@@ -1604,6 +1969,37 @@ function drawPetScene(d, pal, anim, nowMs) {
         cDraw.fillCircle(fx, fy, 1, [255, 242, 138]);
       }
     }
+  } else if (anim.isSpringSakura) {
+    for (let i = 0; i < 10; i++) {
+      const px = (i * 29 + Math.trunc(nowMs / 28) + Math.trunc(Math.sin(anim.tSec * 1.8 + i) * 10.0) + SCREEN_W) % SCREEN_W;
+      const py = (i * 37 + Math.trunc(nowMs / 34)) % SCREEN_H;
+      cDraw.fillEllipse(px, py, 3, 2, (i % 2 === 0) ? [255, 198, 218] : [255, 232, 240]);
+    }
+  } else if (anim.isAutumnLeaves) {
+    for (let i = 0; i < 9; i++) {
+      const px = (i * 31 + Math.trunc(nowMs / 24) + Math.trunc(Math.sin(anim.tSec * 1.5 + i) * 12.0) + SCREEN_W) % SCREEN_W;
+      const py = (i * 41 + Math.trunc(nowMs / 30)) % SCREEN_H;
+      cDraw.fillEllipse(px, py, 3, 2, (i % 2 === 0) ? [232, 128, 56] : [214, 82, 52]);
+    }
+  }
+
+  // Rare Woodland Visitors: Butterfly & Snail
+  if (anim.visitorKind === 1) {
+    const bp = (anim.tSec * 0.14) % 1.0;
+    const bx = Math.trunc(bp * 260.0) - 10;
+    const by = 92 + Math.trunc(Math.sin(anim.tSec * 3.0) * 14.0);
+    const flap = (Math.floor(nowMs / 110) % 2) === 0;
+    cDraw.fillEllipse(bx - 4, by, flap ? 5 : 2, flap ? 4 : 3, [252, 218, 124]);
+    cDraw.fillEllipse(bx + 4, by, flap ? 5 : 2, flap ? 4 : 3, [252, 218, 124]);
+    cDraw.drawFastVLine(bx, by - 2, 5, [72, 54, 42]);
+  } else if (anim.visitorKind === 2) {
+    const sp = (anim.tSec * 0.06) % 1.0;
+    const nx = 218 - Math.trunc(sp * 90.0);
+    const ny = 222;
+    cDraw.fillEllipse(nx, ny, 7, 3, [222, 198, 162]);
+    cDraw.fillCircle(nx + 2, ny - 5, 5, [172, 118, 78]);
+    cDraw.drawCircle(nx + 2, ny - 5, 3, [118, 78, 48]);
+    cDraw.drawLine(nx - 6, ny - 2, nx - 9, ny - 6, [222, 198, 162]);
   }
 
   // Floating musical notes while Sprout dances
@@ -1630,8 +2026,11 @@ function drawPetScene(d, pal, anim, nowMs) {
       cDraw.fillRect(cx, cy, (i % 2 === 0) ? 4 : 3, 3, confCols[i % 5]);
     }
   }
-  for (const h of localHearts) {
-    drawHeart(Math.trunc(h.x), Math.trunc(h.y), h.size || 4, pal.heartColor);
+  const kRainbow = [[248, 114, 132], [254, 214, 108], [132, 224, 146], [126, 206, 250], [214, 158, 250]];
+  for (let i = 0; i < localHearts.length; i++) {
+    const h = localHearts[i];
+    const hc = anim.rainbowHearts ? kRainbow[(i + Math.floor(nowMs / 180)) % 5] : pal.heartColor;
+    drawHeart(Math.trunc(h.x), Math.trunc(h.y), h.size || 4, hc);
   }
 
   // 9. Top corner weather/time pills OR Focus Timer pill OR severe alert badge OR speech bubble
@@ -1723,9 +2122,16 @@ function drawClockScene(d, pal, anim, nowMs, nowDate) {
   const dateBuf = d.time_valid ? `${days[wd]}, ${months[mo]} ${dy}` : "Cozy Desk Mode";
   cDraw.drawText(dateBuf, 120, 116, pal.clockSubtext, 19, "600", "center", "middle");
 
-  // Weather OR Windows "Now Playing" pill
+  // On Air OR Weather OR Windows "Now Playing" pill
   const pillCol = lerpRgb(pal.clockBgTop, pal.hillFront, 55);
-  if (d.media_playing && d.media_title) {
+  if (anim.isOnAir) {
+    const pulse = (Math.floor(nowMs / 700) % 2) === 0;
+    const dotCol = pulse ? [255, 96, 104] : [196, 48, 56];
+    cDraw.fillRoundRect(16, 138, 208, 26, 13, [64, 24, 30]);
+    cDraw.drawRoundRect(16, 138, 208, 26, 13, [224, 68, 76]);
+    cDraw.fillCircle(30, 151, 4, dotCol);
+    cDraw.drawText(`ON AIR - ${d.on_air_app || "In a Call"}`, 42, 151, WHITE, 12, "700", "left", "middle");
+  } else if (d.media_playing && d.media_title) {
     cDraw.fillRoundRect(16, 138, 208, 26, 13, pillCol);
     cDraw.drawRoundRect(16, 138, 208, 26, 13, pal.clockAccent);
     // Drawn eighth-note icon
@@ -1744,16 +2150,30 @@ function drawClockScene(d, pal, anim, nowMs, nowDate) {
     }
     cDraw.drawText(shown, 42, 151, pal.clockText, 12, "600", "left", "middle");
   } else {
-    cDraw.fillRoundRect(46, 138, 148, 26, 13, pillCol);
-    if (d.weather_valid) {
-      const wk = weatherKindFromWmo(d.weather_code ?? -1);
-      drawMiniWeatherIcon(64, 151, wk, anim.isNight);
-      const tempC = Number(d.temp_c ?? 20);
-      const dispTemp = d.use_celsius ? Math.round(tempC) : Math.round((tempC * 9.0) / 5.0 + 32.0);
-      const wbuf = `${dispTemp}${d.use_celsius ? "C" : "F"} - ${weatherKindLabel(wk)}`;
-      cDraw.drawText(wbuf, 78, 151, pal.clockText, 12, "600", "left", "middle");
+    const showCountdown = (Number(d.event_days) >= 0 && Boolean(d.event_label)) && ((Math.floor(nowMs / 5000) % 2) === 0);
+    const showGame = (Boolean(d.game_quiet) && Boolean(d.game_name)) && !showCountdown && ((Math.floor(nowMs / 5000) % 2) === 1);
+    if (showCountdown) {
+      cDraw.fillRoundRect(26, 138, 188, 26, 13, pillCol);
+      cDraw.drawRoundRect(26, 138, 188, 26, 13, pal.flowerA);
+      const ed = Number(d.event_days);
+      const ebuf = ed === 0 ? `Today: ${d.event_label}!` : (ed === 1 ? `1d until ${d.event_label}!` : `${ed}d until ${d.event_label}`);
+      cDraw.drawText(ebuf, 120, 151, pal.clockText, 12, "600", "center", "middle");
+    } else if (showGame) {
+      cDraw.fillRoundRect(26, 138, 188, 26, 13, pillCol);
+      cDraw.drawRoundRect(26, 138, 188, 26, 13, pal.mossLight);
+      cDraw.drawText(`Playing ${d.game_name}`, 120, 151, pal.clockText, 12, "600", "center", "middle");
     } else {
-      cDraw.drawText(anim.isSleeping ? "Sprout is snoozing" : "Double-tap for Sprout", 120, 151, pal.clockSubtext, 12, "600", "center", "middle");
+      cDraw.fillRoundRect(46, 138, 148, 26, 13, pillCol);
+      if (d.weather_valid) {
+        const wk = weatherKindFromWmo(d.weather_code ?? -1);
+        drawMiniWeatherIcon(64, 151, wk, anim.isNight);
+        const tempC = Number(d.temp_c ?? 20);
+        const dispTemp = d.use_celsius ? Math.round(tempC) : Math.round((tempC * 9.0) / 5.0 + 32.0);
+        const wbuf = `${dispTemp}${d.use_celsius ? "C" : "F"} - ${weatherKindLabel(wk)}`;
+        cDraw.drawText(wbuf, 78, 151, pal.clockText, 12, "600", "left", "middle");
+      } else {
+        cDraw.drawText(anim.isSleeping ? "Sprout is snoozing" : "Double-tap for Sprout", 120, 151, pal.clockSubtext, 12, "600", "center", "middle");
+      }
     }
   }
 
@@ -1765,8 +2185,72 @@ function drawClockScene(d, pal, anim, nowMs, nowDate) {
   drawSproutAwake(120, 208, pal, anim, d, true);
 
   // Hearts & speech bubble still work in Clock mode
-  for (const h of localHearts) {
-    drawHeart(Math.trunc(h.x), Math.trunc(h.y), h.size || 4, pal.heartColor);
+  const kRainbow = [[248, 114, 132], [254, 214, 108], [132, 224, 146], [126, 206, 250], [214, 158, 250]];
+  for (let i = 0; i < localHearts.length; i++) {
+    const h = localHearts[i];
+    const hc = anim.rainbowHearts ? kRainbow[(i + Math.floor(nowMs / 180)) % 5] : pal.heartColor;
+    drawHeart(Math.trunc(h.x), Math.trunc(h.y), h.size || 4, hc);
+  }
+  if (anim.hasBubble) {
+    drawSpeechBubble(d, pal);
+  }
+}
+
+function drawPotionJar(cx, baseY, label, pct, liqCol, liqHi, tSec, phaseIdx) {
+  const clamped = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
+  const bw = 46, bh = 74;
+  const bx = cx - Math.trunc(bw / 2);
+  const by = baseY - bh;
+  const glass = [56, 72, 68];
+  const rim = [184, 214, 206];
+  cDraw.fillRoundRect(bx, by, bw, bh, 12, glass);
+  if (pct >= 0 && clamped > 0) {
+    const maxFill = bh - 12;
+    const fillH = Math.max(5, Math.trunc((maxFill * clamped) / 100));
+    const fy = baseY - 4 - fillH;
+    cDraw.fillRoundRect(bx + 4, fy, bw - 8, fillH, 8, liqCol);
+    cDraw.fillRect(bx + 5, fy, bw - 10, 4, liqHi);
+    for (let i = 0; i < 2; i++) {
+      const bp = (tSec * (0.55 + 0.15 * i) + phaseIdx * 0.37 + i * 0.5) % 1.0;
+      const bpx = cx - 8 + i * 16 + Math.trunc(Math.sin(bp * 6.0 + i) * 3.0);
+      const bpy = (baseY - 8) - Math.trunc(bp * Math.max(4, fillH - 8));
+      cDraw.fillCircle(bpx, bpy, 2, liqHi);
+    }
+  }
+  cDraw.drawRoundRect(bx, by, bw, bh, 12, rim);
+  cDraw.drawFastVLine(bx + 6, by + 12, bh - 26, [222, 240, 236]);
+  cDraw.fillRect(cx - 10, by - 12, 20, 14, glass);
+  cDraw.drawRect(cx - 10, by - 12, 20, 14, rim);
+  cDraw.fillRoundRect(cx - 8, by - 20, 16, 10, 2, [172, 124, 78]);
+  cDraw.drawText(pct < 0 ? "--" : `${Math.round(clamped)}%`, cx, by + Math.trunc(bh / 2), WHITE, 12, "700", "center", "middle");
+  cDraw.drawText(label, cx, baseY + 12, [254, 244, 222], 12, "600", "center", "middle");
+}
+
+function drawPotionsScene(d, pal, anim, nowMs) {
+  drawGradientBg([36, 30, 32], [24, 20, 22], SCREEN_H);
+  cDraw.drawText("PC Potions", 120, 22, pal.clockSubtext, 13, "600", "center", "middle");
+  for (let i = 0; i < 6; i++) {
+    const fx = 18 + i * 40 + Math.trunc(Math.sin(anim.tSec * 1.1 + i) * 7.0);
+    const fy = 38 + (i % 2) * 18 + Math.trunc(Math.cos(anim.tSec * 1.3 + i) * 4.0);
+    if (Math.sin(anim.tSec * 2.5 + i) > 0.1) cDraw.fillCircle(fx, fy, 1.4, [254, 224, 134]);
+  }
+  const sys = state.system_stats || {};
+  const cpu = (d.cpu_pct !== undefined) ? Number(d.cpu_pct) : Number(sys.cpu || 0);
+  const ram = (d.ram_pct !== undefined) ? Number(d.ram_pct) : Number(sys.ram || 0);
+  const gpu = (d.gpu_pct !== undefined) ? Number(d.gpu_pct) : Number(sys.gpu ?? -1);
+  cDraw.fillRoundRect(12, 146, 216, 20, 5, [116, 74, 46]);
+  cDraw.fillRoundRect(12, 146, 216, 4, 2, [168, 118, 78]);
+  drawPotionJar(48, 146, "CPU", cpu, [214, 76, 86], [252, 152, 156], anim.tSec, 0);
+  drawPotionJar(120, 146, "RAM", ram, [74, 178, 118], [152, 232, 178], anim.tSec, 1);
+  drawPotionJar(192, 146, "GPU", gpu, [152, 108, 224], [208, 182, 250], anim.tSec, 2);
+  cDraw.fillEllipse(120, 234, 150, 34, pal.hillBack);
+  cDraw.fillEllipse(120, 240, 155, 28, pal.hillFront);
+  drawSproutAwake(120, 208, pal, anim, d, true);
+  const kRainbow = [[248, 114, 132], [254, 214, 108], [132, 224, 146], [126, 206, 250], [214, 158, 250]];
+  for (let i = 0; i < localHearts.length; i++) {
+    const h = localHearts[i];
+    const hc = anim.rainbowHearts ? kRainbow[(i + Math.floor(nowMs / 180)) % 5] : pal.heartColor;
+    drawHeart(Math.trunc(h.x), Math.trunc(h.y), h.size || 4, hc);
   }
   if (anim.hasBubble) {
     drawSpeechBubble(d, pal);
@@ -1798,6 +2282,8 @@ function drawPreviewLoop(nowMs) {
   ctx.clearRect(0, 0, SCREEN_W, SCREEN_H);
   if (d.mode === "clock") {
     drawClockScene(d, pal, anim, nowMs, nowDate);
+  } else if (d.mode === "potions") {
+    drawPotionsScene(d, pal, anim, nowMs);
   } else {
     drawPetScene(d, pal, anim, nowMs);
   }
@@ -1810,7 +2296,9 @@ function drawPreviewLoop(nowMs) {
    ======================================================== */
 const _OFFLINE_SAFE_METHODS = new Set([
   "get_state", "reconnect", "set_ui_theme", "set_minimize_to_tray",
-  "set_windows_notifications", "set_now_playing_enabled", "set_start_with_windows",
+  "set_windows_notifications", "set_now_playing_enabled", "set_on_air_enabled",
+  "set_game_quiet_enabled", "set_birthday", "set_countdown", "save_outfit", "apply_outfit", "delete_outfit",
+  "set_start_with_windows",
   "set_manual_ip", "check_updates", "install_app_update", "refresh_usb_ports",
   "flash_cube_first_time", "ota_update_firmware", "lookup_and_set_location",
   "refresh_weather", "add_reminder", "toggle_reminder", "delete_reminder",
@@ -1841,6 +2329,80 @@ function wireEvents() {
   });
 
   // Top bar
+  const runCheckUpdates = async () => {
+    const statusMsg = document.getElementById("updateStatusMsg");
+    const fb = document.getElementById("wifiFeedback");
+    statusMsg.textContent = "Checking GitHub Releases...";
+    fb.textContent = "Checking GitHub Releases...";
+    updateBannerDismissed = false;
+    const res = await apiCall("check_updates");
+    const chk = res && res.update_check;
+    if (chk && chk.ok) {
+      if (chk.update_available) {
+        const msg = `New release v${chk.latest_version} available! Click Update App & Restart or Update Cube.`;
+        statusMsg.textContent = msg;
+        fb.textContent = msg;
+        showToast(`Sprout v${chk.latest_version} available!`);
+      } else if (state.cube_update_available) {
+        const msg = `App is up to date (v${chk.current_version}). Cube update v${state.target_fw_version} is ready!`;
+        statusMsg.textContent = msg;
+        fb.textContent = msg;
+        showToast(`Cube update v${state.target_fw_version} ready!`);
+      } else {
+        const msg = `You're up to date (App v${chk.current_version})!`;
+        statusMsg.textContent = msg;
+        fb.textContent = msg;
+        showToast("Sprout is up to date!");
+      }
+    } else {
+      const msg = (chk && chk.error) || "Could not reach GitHub Releases.";
+      statusMsg.textContent = msg;
+      fb.textContent = msg;
+    }
+  };
+
+  const runOtaUpdate = async () => {
+    if (otaInProgress) return;
+    otaInProgress = true;
+    const btnDrawer = document.getElementById("btnBannerOta");
+    const btnTab = document.getElementById("btnOtaUpdate");
+    const statusMsg = document.getElementById("updateStatusMsg");
+    const fb = document.getElementById("wifiFeedback");
+    btnDrawer.disabled = true;
+    btnTab.disabled = true;
+    const progMsg = "Beaming latest firmware to Sprout over Wi-Fi (~15s)...";
+    statusMsg.textContent = progMsg;
+    fb.textContent = progMsg;
+    try {
+      const res = await apiCall("ota_update_firmware");
+      if (res && res.ok) {
+        const msg = res.ota_message || "Sprout updated wirelessly!";
+        statusMsg.textContent = msg;
+        fb.textContent = msg;
+        showToast("Wireless OTA update complete!");
+      } else {
+        const msg = (res && res.error) || "Wireless OTA failed.";
+        statusMsg.textContent = msg;
+        fb.textContent = msg;
+      }
+    } finally {
+      otaInProgress = false;
+      btnDrawer.disabled = false;
+      btnTab.disabled = false;
+    }
+  };
+
+  document.getElementById("btnTopUpdate").addEventListener("click", async () => {
+    updateDrawerOpen = !updateDrawerOpen;
+    if (updateDrawerOpen) {
+      updateBannerDismissed = false;
+      renderControls();
+      await runCheckUpdates();
+    } else {
+      renderControls();
+    }
+  });
+
   document.getElementById("btnReconnect").addEventListener("click", async () => {
     showToast("Searching for Sprout...");
     await apiCall("reconnect");
@@ -1861,8 +2423,60 @@ function wireEvents() {
   document.querySelector(".cube-frame").addEventListener("click", doPet);
 
   document.getElementById("btnToggleMode").addEventListener("click", async () => {
-    const next = state.device.mode === "clock" ? "pet" : "clock";
+    const cur = state.device.mode || "pet";
+    const next = cur === "pet" ? "clock" : (cur === "clock" ? "potions" : "pet");
     await apiCall("set_mode", next);
+  });
+
+  document.querySelectorAll("#viewPills .pill-btn").forEach((btn) => {
+    btn.addEventListener("click", () => apiCall("set_mode", btn.dataset.view));
+  });
+
+  document.getElementById("btnSaveOutfit").addEventListener("click", async () => {
+    const inp = document.getElementById("inpOutfitName");
+    const name = inp.value.trim();
+    if (!name) return;
+    inp.value = "";
+    await apiCall("save_outfit", name);
+    showToast(`Saved outfit "${name}"!`);
+  });
+
+  document.getElementById("btnSaveCountdown").addEventListener("click", async () => {
+    const lbl = document.getElementById("inpCountdownLabel").value.trim();
+    const dt = document.getElementById("inpCountdownDate").value;
+    await apiCall("set_countdown", lbl, dt);
+    showToast(lbl && dt ? `Countdown saved for ${lbl}!` : "Countdown cleared");
+  });
+
+  document.getElementById("btnClearCountdown").addEventListener("click", async () => {
+    document.getElementById("inpCountdownLabel").value = "";
+    document.getElementById("inpCountdownDate").value = "";
+    await apiCall("set_countdown", "", "");
+    showToast("Countdown cleared");
+  });
+
+  document.getElementById("chkGameQuiet").addEventListener("change", (e) => {
+    apiCall("set_game_quiet_enabled", e.target.checked);
+  });
+
+  document.getElementById("btnSavePetName").addEventListener("click", async () => {
+    const name = document.getElementById("inpPetName").value.trim() || "Sprout";
+    await apiCall("set_pet_name", name);
+    showToast(`Renamed to ${name}!`);
+  });
+
+  document.getElementById("btnSaveBirthday").addEventListener("click", async () => {
+    const mo = Number(document.getElementById("selBdayMonth").value || 0);
+    const dy = Number(document.getElementById("inpBdayDay").value || 0);
+    await apiCall("set_birthday", mo, dy);
+    showToast(mo > 0 && dy > 0 ? "Birthday magic saved!" : "Birthday magic turned off");
+  });
+
+  document.getElementById("btnSaveGestures").addEventListener("click", async () => {
+    const dt = Number(document.getElementById("selDoubleTap").value || 0);
+    const lp = Number(document.getElementById("selLongPress").value || 0);
+    await apiCall("set_gestures", dt, lp);
+    showToast("Top button gestures saved!");
   });
 
   document.getElementById("btnToggleSleep").addEventListener("click", async () => {
@@ -1938,49 +2552,32 @@ function wireEvents() {
     apiCall("set_now_playing_enabled", e.target.checked);
   });
 
-  // One-Click Wireless Firmware Update (OTA) & GitHub App Auto-Updater
-  document.getElementById("btnOtaUpdate").addEventListener("click", async () => {
-    const fb = document.getElementById("wifiFeedback");
-    fb.textContent = "Beaming latest firmware to Sprout over Wi-Fi (~15s)...";
-    const res = await apiCall("ota_update_firmware");
-    if (res && res.ok) {
-      fb.textContent = res.ota_message || "Sprout updated wirelessly!";
-      showToast("Wireless OTA update complete!");
-    } else {
-      fb.textContent = (res && res.error) || "Wireless OTA failed.";
-    }
+  document.getElementById("chkOnAir").addEventListener("change", (e) => {
+    apiCall("set_on_air_enabled", e.target.checked);
   });
 
-  document.getElementById("btnCheckUpdates").addEventListener("click", async () => {
-    const fb = document.getElementById("wifiFeedback");
-    fb.textContent = "Checking GitHub Releases...";
-    updateBannerDismissed = false;
-    const res = await apiCall("check_updates");
-    const chk = res && res.update_check;
-    if (chk && chk.ok) {
-      if (chk.update_available) {
-        fb.textContent = `New release v${chk.latest_version} available! Click Update & Restart above.`;
-        showToast(`Sprout v${chk.latest_version} available!`);
-      } else {
-        fb.textContent = `You're up to date (v${chk.current_version})!`;
-        showToast("Sprout is up to date!");
-      }
-    } else {
-      fb.textContent = (chk && chk.error) || "Could not reach GitHub Releases.";
-    }
-  });
+  // One-Click Wireless Firmware Update (OTA) & GitHub App Auto-Updater
+  document.getElementById("btnOtaUpdate").addEventListener("click", runOtaUpdate);
+  document.getElementById("btnBannerOta").addEventListener("click", runOtaUpdate);
+
+  document.getElementById("btnCheckUpdates").addEventListener("click", runCheckUpdates);
+  document.getElementById("btnBannerCheck").addEventListener("click", runCheckUpdates);
 
   document.getElementById("btnInstallUpdate").addEventListener("click", async () => {
+    const statusMsg = document.getElementById("updateStatusMsg");
+    statusMsg.textContent = "Downloading update from GitHub...";
     showToast("Downloading update from GitHub...");
     const res = await apiCall("install_app_update");
     if (res && !res.ok) {
+      statusMsg.textContent = res.error || "Update failed";
       showToast(res.error || "Update failed");
     }
   });
 
   document.getElementById("btnDismissUpdate").addEventListener("click", () => {
+    updateDrawerOpen = false;
     updateBannerDismissed = true;
-    document.getElementById("updateBanner").classList.add("hidden");
+    renderControls();
   });
 
   // First-Time USB Cube Flasher
@@ -2144,10 +2741,12 @@ window.addEventListener("DOMContentLoaded", () => {
     const d = state.device;
     if (d && d.timer_running && !d.timer_paused && Number(d.timer_rem) > 0) {
       d.timer_rem = Math.max(0, Number(d.timer_rem) - 1);
-      const rm = Math.floor(d.timer_rem / 60);
-      const rs = d.timer_rem % 60;
-      const el = document.getElementById("timerClock");
-      if (el) el.textContent = `${String(rm).padStart(2, "0")}:${String(rs).padStart(2, "0")}`;
+      if (!previewPaused && !document.hidden) {
+        const rm = Math.floor(d.timer_rem / 60);
+        const rs = d.timer_rem % 60;
+        const el = document.getElementById("timerClock");
+        if (el) el.textContent = `${String(rm).padStart(2, "0")}:${String(rs).padStart(2, "0")}`;
+      }
     }
   }, 1000);
 });

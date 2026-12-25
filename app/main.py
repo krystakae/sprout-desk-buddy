@@ -6,7 +6,7 @@ import json
 import sys
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import pystray
 import webview
@@ -142,19 +142,26 @@ def main() -> None:
 
     api.set_quit_callback(quit_app)
 
+    def run_tray_action(fn: Callable[[], dict[str, Any]]) -> None:
+        threading.Thread(target=lambda: push_to_ui(fn()), daemon=True).start()
+
+    def _cycle_view() -> dict[str, Any]:
+        cur = api.transport.last_status.get("mode", "pet")
+        nxt = "clock" if cur == "pet" else ("potions" if cur == "clock" else "pet")
+        return api.set_mode(nxt)
+
     def setup_tray() -> None:
         menu = pystray.Menu(
             pystray.MenuItem("Open Sprout", show_window, default=True),
-            pystray.MenuItem("Pet Sprout", lambda *_: push_to_ui(api.pet_sprout())),
-            pystray.MenuItem(
-                "Toggle Sprout / Clock",
-                lambda *_: push_to_ui(api.set_mode(
-                    "pet" if api.transport.last_status.get("mode") == "clock" else "clock"
-                )),
-            ),
+            pystray.MenuItem("Pet Sprout", lambda *_: run_tray_action(api.pet_sprout)),
+            pystray.MenuItem("Start 25m Focus", lambda *_: run_tray_action(lambda: api.start_timer(25, "Focus"))),
+            pystray.MenuItem("Send Tea Break", lambda *_: run_tray_action(lambda: api.send_note("Cozy tea break time!", 15, "note"))),
+            pystray.MenuItem("Switch View (Pet / Clock / Potions)", lambda *_: run_tray_action(_cycle_view)),
             pystray.MenuItem(
                 "Tuck In / Wake Up",
-                lambda *_: push_to_ui(api.set_sleep(not bool(api.transport.last_status.get("sleeping")))),
+                lambda *_: run_tray_action(lambda: api.set_sleep(
+                    not bool(api.transport.last_status.get("sleeping"))
+                )),
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit Sprout", quit_app),

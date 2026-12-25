@@ -13,7 +13,7 @@
 #define TOUCH_PIN 32
 #endif
 
-#define FW_VERSION "1.0.2"
+#define FW_VERSION "1.1.0"
 #define DEVICE_HOSTNAME "sprout"
 #define SCREEN_W 240
 #define SCREEN_H 240
@@ -26,7 +26,8 @@
 
 enum class ScreenMode : uint8_t {
     Pet = 0,
-    Clock = 1
+    Clock = 1,
+    Potions = 2
 };
 
 enum class ThemeId : uint8_t {
@@ -59,7 +60,8 @@ enum class MoodOverride : uint8_t {
     Stormy = 8,
     Tornado = 9,
     Windy = 10,
-    Dancing = 11
+    Dancing = 11,
+    OnAir = 12
 };
 
 enum class AlertKind : uint8_t {
@@ -85,7 +87,8 @@ enum class AccessoryPref : uint8_t {
     Witch = 4,
     Bow = 5,
     Beanie = 6,
-    Leaf = 7
+    Leaf = 7,
+    Crown = 8
 };
 
 enum class BubbleKind : uint8_t {
@@ -116,12 +119,17 @@ struct SproutConfig {
     int32_t tzOffsetSec = -21600;  // Default US Central (-6h), synced from PC
     uint32_t pats = 0;
     AccessoryPref accessory = AccessoryPref::Seasonal;
+    uint8_t bdayMonth = 0;         // 0 = disabled, 1..12
+    uint8_t bdayDay = 0;           // 1..31
+    uint8_t doubleTapAction = 0;   // 0=cycle_views, 1=toggle_clock, 2=focus_25, 3=pet
+    uint8_t longPressAction = 0;   // 0=sleep, 1=focus_25, 2=potions
 };
 
 struct SproutRuntime {
     bool sleeping = false;
     bool manualSleepOverride = false;
     bool lastScheduledSleep = false;
+    bool scheduleInitialized = false;
     MoodOverride moodOverride = MoodOverride::Auto;
     TimeOverride timeOverride = TimeOverride::Auto;
 
@@ -145,6 +153,21 @@ struct SproutRuntime {
     bool mediaPlaying = false;
     char mediaTitle[64] = "";
     char mediaArtist[48] = "";
+
+    // Windows "On Air" / Discord & Call state
+    bool onAir = false;
+    char onAirApp[20] = "";
+
+    // Windows PC stats ("Potion Jars" view) & fullscreen game quiet state
+    int8_t cpuPct = 0;
+    int8_t ramPct = 0;
+    int8_t gpuPct = -1;
+    bool gameQuiet = false;
+    char gameName[24] = "";
+
+    // Event Countdown pill state
+    char eventLabel[20] = "";
+    int16_t eventDays = -1;
 
     // Speech bubble state (rollover-safe start + duration)
     char bubbleText[120] = "";
@@ -238,6 +261,7 @@ inline MoodOverride moodFromName(const char* s) {
     if (strcasecmp(s, "tornado") == 0) return MoodOverride::Tornado;
     if (strcasecmp(s, "windy") == 0) return MoodOverride::Windy;
     if (strcasecmp(s, "dancing") == 0 || strcasecmp(s, "dance") == 0) return MoodOverride::Dancing;
+    if (strcasecmp(s, "on_air") == 0 || strcasecmp(s, "onair") == 0 || strcasecmp(s, "call") == 0) return MoodOverride::OnAir;
     return MoodOverride::Auto;
 }
 
@@ -254,6 +278,7 @@ inline const char* moodToName(MoodOverride m) {
         case MoodOverride::Tornado: return "tornado";
         case MoodOverride::Windy: return "windy";
         case MoodOverride::Dancing: return "dancing";
+        case MoodOverride::OnAir: return "on_air";
         default: return "auto";
     }
 }
@@ -312,6 +337,7 @@ inline AccessoryPref accessoryFromName(const char* s) {
     if (strcasecmp(s, "bow") == 0) return AccessoryPref::Bow;
     if (strcasecmp(s, "beanie") == 0) return AccessoryPref::Beanie;
     if (strcasecmp(s, "leaf") == 0) return AccessoryPref::Leaf;
+    if (strcasecmp(s, "crown") == 0) return AccessoryPref::Crown;
     return AccessoryPref::Seasonal;
 }
 
@@ -324,8 +350,17 @@ inline const char* accessoryToName(AccessoryPref a) {
         case AccessoryPref::Bow: return "bow";
         case AccessoryPref::Beanie: return "beanie";
         case AccessoryPref::Leaf: return "leaf";
+        case AccessoryPref::Crown: return "crown";
         default: return "seasonal";
     }
+}
+
+inline uint8_t friendshipLevel(uint32_t pats) {
+    if (pats >= 500) return 5;
+    if (pats >= 250) return 4;
+    if (pats >= 100) return 3;
+    if (pats >= 25) return 2;
+    return 1;
 }
 
 // Resolve Seasonal or Daily preference into a concrete accessory for drawing

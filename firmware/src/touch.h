@@ -121,9 +121,13 @@ public:
             }
         }
 
-        // Slowly adapt baseline while unpressed
+        // Adapt baseline while unpressed (snap up quickly if finger rested on pad during boot)
         if (!_pressed && raw > releaseThresh) {
-            _baseline = _baseline * 0.995f + raw * 0.005f;
+            if (raw > _baseline * 1.06f) {
+                _baseline = _baseline * 0.85f + raw * 0.15f;
+            } else {
+                _baseline = _baseline * 0.995f + raw * 0.005f;
+            }
         }
 
         if (_suppressUntilRelease) {

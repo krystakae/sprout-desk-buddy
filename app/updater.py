@@ -13,18 +13,21 @@ from typing import Any
 import requests
 import serial.tools.list_ports
 
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.1.0"
 GITHUB_REPO = "krystakae/sprout-desk-buddy"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
 
-def _parse_version(v: str) -> tuple[int, ...]:
+def parse_version(v: str) -> tuple[int, ...]:
     clean = v.strip().lstrip("vV")
     parts: list[int] = []
     for p in clean.split("."):
         num = "".join(ch for ch in p if ch.isdigit())
         parts.append(int(num) if num else 0)
     return tuple(parts) or (0,)
+
+
+_parse_version = parse_version
 
 
 def check_latest_release() -> dict[str, Any]:
@@ -67,7 +70,7 @@ def check_latest_release() -> dict[str, Any]:
             elif name.endswith(".bin"):
                 fw_ota_url = url
 
-        update_avail = _parse_version(latest_ver) > _parse_version(APP_VERSION)
+        update_avail = parse_version(latest_ver) > parse_version(APP_VERSION)
         return {
             "ok": True,
             "current_version": APP_VERSION,
@@ -94,11 +97,29 @@ def download_file(url: str, dest: Path, timeout: float = 60.0) -> Path:
     )
     r.raise_for_status()
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with open(dest, "wb") as f:
-        for chunk in r.iter_content(chunk_size=65536):
-            if chunk:
-                f.write(chunk)
-    return dest
+    part_path = dest.with_suffix(dest.suffix + ".part")
+    raw_len = r.headers.get("Content-Length")
+    expected_len = int(raw_len) if (raw_len and raw_len.isdigit() and int(raw_len) > 0) else None
+    written = 0
+    try:
+        with open(part_path, "wb") as f:
+            for chunk in r.iter_content(chunk_size=65536):
+                if chunk:
+                    f.write(chunk)
+                    written += len(chunk)
+        if written <= 0:
+            raise IOError("Downloaded file is empty.")
+        if expected_len is not None and written != expected_len:
+            raise IOError(f"Download truncated ({written}/{expected_len} bytes).")
+        os.replace(part_path, dest)
+        return dest
+    except Exception:
+        try:
+            if part_path.exists():
+                part_path.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def apply_windows_exe_update(exe_url: str) -> dict[str, Any]:
