@@ -64,6 +64,7 @@ void loadConfig() {
     cfg.hasLocation = prefs.getBool("hasloc", false);
     cfg.tzOffsetSec = prefs.getInt("tz", -21600);
     cfg.pats = prefs.getUInt("pats", 0);
+    cfg.treats = prefs.getUInt("treats", 0);
     cfg.accessory = (AccessoryPref)prefs.getUChar("acc", (uint8_t)AccessoryPref::Seasonal);
     cfg.bdayMonth = prefs.getUChar("bmo", 0);
     cfg.bdayDay = prefs.getUChar("bdy", 0);
@@ -93,6 +94,7 @@ void saveConfig() {
     prefs.putBool("hasloc", cfg.hasLocation);
     prefs.putInt("tz", cfg.tzOffsetSec);
     prefs.putUInt("pats", cfg.pats);
+    prefs.putUInt("treats", cfg.treats);
     prefs.putUChar("acc", (uint8_t)cfg.accessory);
     prefs.putUChar("bmo", cfg.bdayMonth);
     prefs.putUChar("bdy", cfg.bdayDay);
@@ -183,6 +185,10 @@ String buildStatusJson() {
     doc["bubble_text"] = bubbleActive ? rt.bubbleText : "";
     doc["happy"] = isSpanActive(now, rt.happyStartMs, rt.happyDurMs);
     doc["confetti"] = isSpanActive(now, rt.confettiStartMs, rt.confettiDurMs);
+    bool treatActive = isSpanActive(now, rt.treatStartMs, rt.treatDurMs);
+    doc["treats"] = cfg.treats;
+    doc["treat_active"] = treatActive;
+    doc["treat_kind"] = treatActive ? rt.treatKind : 0;
     doc["timer_running"] = rt.timerRunning;
     doc["timer_paused"] = rt.timerPaused;
     doc["timer_rem"] = rt.timerRemSec;
@@ -322,6 +328,33 @@ String handleCommandJson(const String& raw, const char* transportName) {
 
     if (strcmp(cmd, "pet") == 0) {
         triggerPetReaction(false);
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "give_treat") == 0) {
+        unsigned long now = millis();
+        rt.sleeping = false;
+        rt.manualSleepOverride = true;
+        applyBacklight();
+        cfg.treats++;
+        prefs.begin("sprout", false);
+        prefs.putUInt("treats", cfg.treats);
+        prefs.end();
+        rt.treatKind = (uint8_t)(((cfg.treats - 1) % 4) + 1);
+        rt.treatStartMs = now;
+        rt.treatDurMs = 8500UL;
+        rt.happyStartMs = now;
+        rt.happyDurMs = 4500UL;
+        renderer.triggerHearts(cfg.mode == ScreenMode::Clock ? 120 : 78, 134, 6);
+        const char* msg = "Yum! Berry magic!";
+        if (rt.treatKind == 2) msg = "A mini Sprout appeared!";
+        else if (rt.treatKind == 3) msg = "Rainbow treat magic!";
+        else if (rt.treatKind == 4) msg = "Sugar zoomies! Hehe!";
+        strncpy(rt.bubbleText, msg, sizeof(rt.bubbleText) - 1);
+        rt.bubbleText[sizeof(rt.bubbleText) - 1] = '\0';
+        rt.bubbleKind = BubbleKind::Love;
+        rt.bubbleStartMs = now;
+        rt.bubbleDurMs = 3500UL;
         return buildStatusJson();
     }
 

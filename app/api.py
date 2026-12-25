@@ -705,6 +705,10 @@ class SproutApi:
         self.transport.send_command({"cmd": "pet"})
         return self.get_state()
 
+    def give_treat(self) -> dict[str, Any]:
+        self.transport.send_command({"cmd": "give_treat"})
+        return self.get_state()
+
     def set_mode(self, mode: str) -> dict[str, Any]:
         self.transport.send_command({"cmd": "set_mode", "mode": mode})
         if mode == "potions":

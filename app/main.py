@@ -154,6 +154,7 @@ def main() -> None:
         menu = pystray.Menu(
             pystray.MenuItem("Open Sprout", show_window, default=True),
             pystray.MenuItem("Pet Sprout", lambda *_: run_tray_action(api.pet_sprout)),
+            pystray.MenuItem("Give Treat", lambda *_: run_tray_action(api.give_treat)),
             pystray.MenuItem("Start 25m Focus", lambda *_: run_tray_action(lambda: api.start_timer(25, "Focus"))),
             pystray.MenuItem("Send Tea Break", lambda *_: run_tray_action(lambda: api.send_note("Cozy tea break time!", 15, "note"))),
             pystray.MenuItem("Switch View (Pet / Clock / Potions)", lambda *_: run_tray_action(_cycle_view)),

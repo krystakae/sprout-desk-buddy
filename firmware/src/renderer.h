@@ -154,6 +154,8 @@ private:
         bool isAutumnLeaves;
         bool isNewYears;
         bool rainbowHearts;
+        uint8_t treatKind;    // 0=none, 1=berry_glow, 2=mini_sprout, 3=rainbow_butterflies, 4=zoomies
+        bool treatMunching;
         uint8_t idleActivity; // 0=none, 1=tea, 2=book, 3=water
         uint8_t visitorKind;  // 0=none, 1=butterfly, 2=snail, 3=robin, 4=shooting_star
         AccessoryPref activeAcc;
@@ -286,6 +288,14 @@ private:
         a.isAutumnLeaves = (rt.month == 10);
         a.isNewYears = (rt.month == 12 && rt.day == 31) || (rt.month == 1 && rt.day == 1);
         a.rainbowHearts = (cfg.pats >= 500);
+        if (!a.isSleeping && isSpanActive(now, rt.treatStartMs, rt.treatDurMs)) {
+            a.treatKind = rt.treatKind;
+            a.treatMunching = (now - rt.treatStartMs) < 2000UL;
+            if (a.treatKind == 1) a.rainbowHearts = true;
+        } else {
+            a.treatKind = 0;
+            a.treatMunching = false;
+        }
 
         bool calmIdle = !a.isSleeping && !a.isHappy && !a.isDancing && !a.isOnAir &&
                         !a.isFocusing && !a.isTornado && !a.isStormy && !a.isWindy && !a.isRainy;
@@ -625,6 +635,20 @@ private:
         c.drawLine(pts[2][0] + 1, pts[2][1], pts[2][0] + 15, pts[2][1] + 24, core);
     }
 
+    void drawSproutArm(BandCanvas& c, int shX, int shY, int hx, int hy, int r, const ThemePalette& pal) {
+        const int steps = 5;
+        for (int i = 0; i <= steps; i++) {
+            int px = shX + ((hx - shX) * i) / steps;
+            int py = shY + ((hy - shY) * i) / steps;
+            c.fillCircle(px, py + 1, r + 1, pal.stemShadow);
+        }
+        for (int i = 0; i <= steps; i++) {
+            int px = shX + ((hx - shX) * i) / steps;
+            int py = shY + ((hy - shY) * i) / steps;
+            c.fillCircle(px, py, r, pal.stemMain);
+        }
+    }
+
     // --- Scaled Silly Sprout (used during Windy fly-away & waddle-run-back skit!) ---
     void drawSproutScaled(BandCanvas& c, int cx, int cy, float sc, const ThemePalette& pal, bool panicked, bool running, float tSec) {
         auto S = [sc](float v) -> int { return max(1, (int)roundf(v * sc)); };
@@ -643,8 +667,16 @@ private:
         c.fillRoundRect(x - sw / 2, y - S(14), sw, sh, S(15), pal.stemMain);
 
         int armY = panicked ? (y - S(6) + kick) : (y + S(8) - kick / 2);
-        c.fillCircle(x - sw / 2 - S(2), armY, S(5), pal.stemMain);
-        c.fillCircle(x + sw / 2 + S(2), panicked ? (y - S(6) - kick) : (y + S(8) + kick / 2), S(5), pal.stemMain);
+        int armY2 = panicked ? (y - S(6) - kick) : (y + S(8) + kick / 2);
+        int shOff = sw / 2 - S(5);
+        int handOff = sw / 2 + S(3);
+        int shY = y + S(10);
+        int ar = max(2, S(4));
+        // Left & right connected arms
+        for (int i = 0; i <= 4; i++) {
+            c.fillCircle((x - shOff) + ((-(handOff - shOff)) * i) / 4, shY + ((armY - shY) * i) / 4, ar, pal.stemMain);
+            c.fillCircle((x + shOff) + ((handOff - shOff) * i) / 4, shY + ((armY2 - shY) * i) / 4, ar, pal.stemMain);
+        }
 
         int capTilt = panicked ? S(4) : (running ? -S(3) : 0);
         int capY = y - S(27);
@@ -766,6 +798,21 @@ private:
         c.drawFastVLine(cx + 3, cy - 5, 9, col);
         c.drawLine(cx + 3, cy - 5, cx + 7, cy - 3, col);
         c.drawLine(cx + 3, cy - 4, cx + 7, cy - 2, col);
+    }
+
+    // --- Cute Wild Forest Strawberry Treat ---
+    void drawTreatBerry(BandCanvas& c, int bx, int by) {
+        uint16_t berry = rgb565(236, 72, 92);
+        uint16_t berryHi = rgb565(252, 134, 146);
+        uint16_t leaf = rgb565(94, 186, 88);
+        c.fillCircle(bx, by, 5, berry);
+        c.fillTriangle(bx - 5, by + 1, bx + 5, by + 1, bx, by + 8, berry);
+        c.fillEllipse(bx - 2, by - 4, 3, 2, leaf);
+        c.fillEllipse(bx + 2, by - 4, 3, 2, leaf);
+        c.drawPixel(bx - 2, by - 1, berryHi);
+        c.drawPixel(bx - 2, by + 2, rgb565(254, 244, 210));
+        c.drawPixel(bx + 2, by + 1, rgb565(254, 244, 210));
+        c.drawPixel(bx, by + 4, rgb565(254, 244, 210));
     }
 
     // --- Cozy Headset & Boom Mic for "On Air" / Discord & Call Mode ---
@@ -921,33 +968,31 @@ private:
         c.fillRoundRect(x - 22 - sx, y - 12, 44 + sx * 2, 41, 16, pal.stemShadow);
         c.fillRoundRect(x - 20 - sx, y - 13, 40 + sx * 2, 38, 15, pal.stemMain);
 
-        // Little stubby kawaii arms!
+        // Connected stubby kawaii arms anchored inside Sprout's stem body!
+        int shL = x - 15 - sx;
+        int shR = x + 15 + sx;
+        int shY = y + 11;
         if (anim.isTornado) {
-            // Holding onto mushroom cap so it doesn't blow away!
-            c.fillCircle(x - 24 - sx, y - 10, 6, pal.stemMain);
-            c.fillCircle(x + 24 + sx, y - 10, 6, pal.stemMain);
+            drawSproutArm(c, shL, shY - 3, x - 26 - sx, y - 9, 5, pal);
+            drawSproutArm(c, shR, shY - 3, x + 26 + sx, y - 9, 5, pal);
         } else if (anim.isHappy) {
-            // Both arms raised cheerfully!
-            c.fillCircle(x - 26 - sx, y + 2, 6, pal.stemMain);
-            c.fillCircle(x + 26 + sx, y + 2, 6, pal.stemMain);
+            drawSproutArm(c, shL, shY - 2, x - 28 - sx, y + 1, 5, pal);
+            drawSproutArm(c, shR, shY - 2, x + 28 + sx, y + 1, 5, pal);
         } else if (anim.hasBubble && rt.bubbleKind == BubbleKind::Hydrate) {
-            // Right arm holding a sparkling water drop!
-            c.fillCircle(x - 24 - sx, y + 12, 5, pal.stemMain);
-            c.fillCircle(x + 27 + sx, y + 6, 6, pal.stemMain);
+            drawSproutArm(c, shL, shY, x - 25 - sx, y + 14, 5, pal);
+            drawSproutArm(c, shR, shY - 1, x + 29 + sx, y + 5, 5, pal);
             // Cute water droplet
             int dx = x + 34, dy = y - 2;
             c.fillCircle(dx, dy + 3, 6, rgb565(92, 194, 248));
             c.fillTriangle(dx - 5, dy + 1, dx + 5, dy + 1, dx, dy - 8, rgb565(92, 194, 248));
             c.fillCircle(dx - 2, dy + 2, 2, rgb565(214, 244, 255));
         } else if (anim.isDancing) {
-            // Groovy alternating arm waves to the beat!
             int wave = (int)(sinf(anim.tSec * 6.5f) * 8.0f);
-            c.fillCircle(x - 26 - sx, y + 6 - wave, 6, pal.stemMain);
-            c.fillCircle(x + 26 + sx, y + 6 + wave, 6, pal.stemMain);
+            drawSproutArm(c, shL, shY - 1, x - 28 - sx, y + 7 - wave, 5, pal);
+            drawSproutArm(c, shR, shY - 1, x + 28 + sx, y + 7 + wave, 5, pal);
         } else {
-            // Cozy resting arms
-            c.fillCircle(x - 24 - sx, y + 12, 5, pal.stemMain);
-            c.fillCircle(x + 24 + sx, y + 12, 5, pal.stemMain);
+            drawSproutArm(c, shL, shY, x - 25 - sx, y + 15, 5, pal);
+            drawSproutArm(c, shR, shY, x + 25 + sx, y + 15, 5, pal);
         }
 
         // Cozy knit scarf when chilly or snowy! (sits cleanly below smile and above feet)
@@ -1080,6 +1125,12 @@ private:
         // Cozy gaming headset & boom mic during "On Air" / Discord & Call Mode!
         if (anim.isOnAir) {
             drawHeadphones(c, x, capX, capY, faceY, false);
+        }
+
+        // Wild strawberry treat held while munching!
+        if (anim.treatMunching) {
+            int tx = x + 28, ty = y + 2 + (int)(sinf(anim.tSec * 14.0f) * 2.0f);
+            drawTreatBerry(c, tx, ty);
         }
 
         // Idle Mini-Activities (tea, tiny book, watering wildflowers)
@@ -1260,6 +1311,26 @@ private:
         }
 
         // 3. Distant soft woodland pine silhouettes
+        // Treat Easter Egg #3: Pastel Cottagecore Rainbow arching across the sky!
+        if (anim.treatKind == 3) {
+            static const uint16_t kArcCols[4] = {
+                rgb565(248, 128, 138), rgb565(254, 212, 124),
+                rgb565(138, 224, 152), rgb565(146, 206, 250)
+            };
+            for (int rIdx = 0; rIdx < 4; rIdx++) {
+                float rad = 104.0f - rIdx * 6.0f;
+                int prevX = 120 - (int)rad, prevY = 172;
+                for (int i = 1; i <= 20; i++) {
+                    float ang = 3.1415926f + (3.1415926f * i) / 20.0f;
+                    int px = 120 + (int)roundf(cosf(ang) * rad);
+                    int py = 172 + (int)roundf(sinf(ang) * (rad * 0.88f));
+                    c.drawLine(prevX, prevY, px, py, kArcCols[rIdx]);
+                    c.drawLine(prevX, prevY + 1, px, py + 1, kArcCols[rIdx]);
+                    prevX = px;
+                    prevY = py;
+                }
+            }
+        }
         uint16_t treeCol = anim.isNight ? rgb565(32, 54, 48) : lerp565(pal.hillBack, anim.skyBot, 70);
         c.fillTriangle(12, 156, 30, 112, 48, 156, treeCol);
         c.fillTriangle(46, 158, 68, 120, 90, 158, treeCol);
@@ -1339,8 +1410,47 @@ private:
                 } else {
                     drawSproutAwake(c, 78, 172, pal, anim, rt, false);
                 }
+            } else if (anim.treatKind == 4) {
+                // Treat Easter Egg #4: Joyful Sugar Zoomies across the meadow with sparkle dust!
+                int zx = 78 + (int)(sinf(anim.tSec * 4.5f) * 32.0f);
+                int dir = (cosf(anim.tSec * 4.5f) >= 0.0f) ? -1 : 1;
+                for (int di = 1; di <= 3; di++) {
+                    c.fillCircle(zx + dir * (di * 12), 198 - (di % 2) * 4, 5 - di, (di == 1) ? rgb565(254, 232, 152) : rgb565(238, 232, 214));
+                }
+                drawSproutAwake(c, zx, 172, pal, anim, rt, false);
             } else {
                 drawSproutAwake(c, 78, 172, pal, anim, rt, false);
+                if (anim.treatKind == 1) {
+                    // Treat Easter Egg #1: Shimmering Golden Berry Sparkle Ring!
+                    for (int si = 0; si < 8; si++) {
+                        float ang = anim.tSec * 3.0f + si * 0.7854f;
+                        int sx2 = 78 + (int)(cosf(ang) * 50.0f);
+                        int sy2 = 158 + (int)(sinf(ang) * 34.0f);
+                        uint16_t sc = (si % 2 == 0) ? rgb565(255, 236, 128) : rgb565(255, 168, 206);
+                        c.fillCircle(sx2, sy2, 2, sc);
+                        c.drawPixel(sx2 - 3, sy2, 0xFFFF);
+                        c.drawPixel(sx2 + 3, sy2, 0xFFFF);
+                    }
+                } else if (anim.treatKind == 2) {
+                    // Treat Easter Egg #2: Adorable Mini Baby Sprout friend hops up!
+                    drawSproutAwake(c, 126, 198, pal, anim, rt, true);
+                }
+            }
+        }
+
+        // Treat Easter Egg #3: Three colorful fluttering butterflies!
+        if (anim.treatKind == 3 && !anim.isSleeping) {
+            static const uint16_t kBCols[3] = {
+                rgb565(254, 168, 202), rgb565(254, 224, 124), rgb565(146, 224, 252)
+            };
+            bool flap = ((now / 100UL) % 2) == 0;
+            for (int bi = 0; bi < 3; bi++) {
+                float bp = fmodf(anim.tSec * (0.18f + 0.04f * bi) + bi * 0.34f, 1.0f);
+                int bx = (int)(bp * 250.0f) - 10;
+                int by = 78 + bi * 24 + (int)(sinf(anim.tSec * 3.5f + bi * 1.6f) * 14.0f);
+                c.fillEllipse(bx - 4, by, flap ? 5 : 2, flap ? 4 : 3, kBCols[bi]);
+                c.fillEllipse(bx + 4, by, flap ? 5 : 2, flap ? 4 : 3, kBCols[bi]);
+                c.drawFastVLine(bx, by - 2, 5, rgb565(72, 54, 42));
             }
         }
 
@@ -1700,7 +1810,7 @@ private:
         };
         for (int i = 0; i < MAX_HEARTS; i++) {
             if (_hearts[i].active) {
-                uint16_t hc = anim.rainbowHearts ? kRainbow[(i + (int)(now / 180UL)) % 5] : pal.heartColor;
+                uint16_t hc = (anim.rainbowHearts || anim.treatKind > 0) ? kRainbow[(i + (int)(now / 180UL)) % 5] : pal.heartColor;
                 drawHeart(c, (int)_hearts[i].x, (int)_hearts[i].y, _hearts[i].size, hc);
             }
         }

@@ -13,7 +13,7 @@
 #define TOUCH_PIN 32
 #endif
 
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.1.1"
 #define DEVICE_HOSTNAME "sprout"
 #define SCREEN_W 240
 #define SCREEN_H 240
@@ -118,6 +118,7 @@ struct SproutConfig {
     bool hasLocation = false;
     int32_t tzOffsetSec = -21600;  // Default US Central (-6h), synced from PC
     uint32_t pats = 0;
+    uint32_t treats = 0;
     AccessoryPref accessory = AccessoryPref::Seasonal;
     uint8_t bdayMonth = 0;         // 0 = disabled, 1..12
     uint8_t bdayDay = 0;           // 1..31
@@ -138,6 +139,9 @@ struct SproutRuntime {
     unsigned long happyDurMs = 0;
     unsigned long confettiStartMs = 0;
     unsigned long confettiDurMs = 0;
+    unsigned long treatStartMs = 0;
+    unsigned long treatDurMs = 0;
+    uint8_t treatKind = 0; // 0=none, 1=berry_glow, 2=mini_sprout, 3=rainbow_butterflies, 4=zoomies
     unsigned long lastPetMs = 0;
     uint32_t lastFrameUs = 0;
 

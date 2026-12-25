@@ -13,7 +13,7 @@ from typing import Any
 import requests
 import serial.tools.list_ports
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 GITHUB_REPO = "krystakae/sprout-desk-buddy"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 

@@ -252,9 +252,18 @@ body {
 
 .quick-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
   margin-top: 12px;
+}
+
+.treat-btn {
+  background: #d95d82;
+  border-color: #d95d82;
+}
+
+.treat-btn:hover {
+  background: #e67294;
 }
 
 /* Buttons */

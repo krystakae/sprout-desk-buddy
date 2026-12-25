@@ -222,6 +222,7 @@ let state = {
     double_tap_action: 0, long_press_action: 0,
     cpu_pct: 0, ram_pct: 0, gpu_pct: -1,
     game_quiet: false, game_name: "", event_label: "", event_days: -1,
+    treats: 0, treat_active: false, treat_kind: 0,
   },
   settings: {
     ui_theme: "dark", minimize_to_tray: true, win_notifications: true, now_playing_enabled: true,
@@ -234,10 +235,10 @@ let state = {
   now_playing: { playing: false, title: "", artist: "" },
   on_air: { active: false, app: "", mic: false, cam: false },
   system_stats: { cpu: 0, ram: 0, gpu: -1, fullscreen: false, game_name: "" },
-  release: { current_version: "1.1.0", latest_version: "1.1.0", update_available: false },
+  release: { current_version: "1.1.1", latest_version: "1.1.1", update_available: false },
   usb_ports: [],
-  app_version: "1.1.0",
-  target_fw_version: "1.1.0",
+  app_version: "1.1.1",
+  target_fw_version: "1.1.1",
   cube_update_available: false,
   ota_bin_exists: true,
   start_with_windows: false,
@@ -248,6 +249,9 @@ let otaInProgress = false;
 
 let localHearts = [];
 let localHappyUntil = 0;
+let localTreatStart = 0;
+let localTreatUntil = 0;
+let localTreatKind = 0;
 let toastTimer = null;
 let brightDebounce = null;
 
@@ -370,7 +374,7 @@ function renderControls() {
   // Quick controls & stats
   const cubeFwPill = document.getElementById("cubeFwPill");
   const cubeFw = d.fw ? String(d.fw) : "";
-  const targetFw = state.target_fw_version || state.app_version || "1.1.0";
+  const targetFw = state.target_fw_version || state.app_version || "1.1.1";
   if (c.connected && cubeFw) {
     if (state.cube_update_available) {
       cubeFwPill.textContent = `Cube v${cubeFw} -> v${targetFw}`;
@@ -633,7 +637,7 @@ function renderControls() {
   document.getElementById("chkWinNotify").checked = s.win_notifications !== false;
   document.getElementById("chkMinTray").checked = s.minimize_to_tray !== false;
   document.getElementById("chkAutoStart").checked = Boolean(state.start_with_windows);
-  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.1.0"}`;
+  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.1.1"}`;
 
   // Top-Bar Update Button & GitHub/Cube Update Drawer
   const rel = state.release || {};
@@ -650,7 +654,7 @@ function renderControls() {
   btnInstall.classList.toggle("hidden", !hasAppUpdate);
 
   const bannerText = document.getElementById("updateBannerText");
-  const appVer = state.app_version || "1.1.0";
+  const appVer = state.app_version || "1.1.1";
   if (hasAppUpdate && hasCubeUpdate) {
     bannerText.textContent = `✨ App v${rel.latest_version} & Cube v${targetFw} updates available!`;
   } else if (hasAppUpdate) {
@@ -917,7 +921,15 @@ function computeAnim(d, nowMs, nowDate) {
   const isSpringSakura = (curMonth === 3 || curMonth === 4);
   const isAutumnLeaves = (curMonth === 10);
   const isNewYears = (curMonth === 12 && curDay === 31) || (curMonth === 1 && curDay === 1);
-  const rainbowHearts = Number(d.pats || 0) >= 500;
+  let treatKind = 0;
+  let treatMunching = false;
+  if (!isSleeping && nowMs < localTreatUntil) {
+    treatKind = localTreatKind;
+    treatMunching = (nowMs - localTreatStart) < 2000;
+  } else if (!isSleeping && d.treat_active && Number(d.treat_kind) > 0) {
+    treatKind = Number(d.treat_kind);
+  }
+  const rainbowHearts = (Number(d.pats || 0) >= 500) || treatKind > 0;
 
   const calmIdle = !isSleeping && !isHappy && !isDancing && !isOnAir &&
     !isFocusing && !isTornado && !isStormy && !isWindy && !isRainy;
@@ -967,6 +979,7 @@ function computeAnim(d, nowMs, nowDate) {
     isSnowy, isSunnyWarm, isChilly, isCloudy,
     isBlinking, hasBubble, isFocusing, isConfetti, isDancing, isOnAir,
     isBirthday, isDecember, isSpringSakura, isAutumnLeaves, isNewYears, rainbowHearts,
+    treatKind, treatMunching,
     idleActivity, visitorKind,
     activeAcc, alertKind,
     glanceX, bobY, squashX, shiverX, danceSwayX,
@@ -1043,6 +1056,20 @@ function drawMusicNote(cx, cy, col) {
   cDraw.drawFastVLine(cx + 3, cy - 5, 9, col);
   cDraw.drawLine(cx + 3, cy - 5, cx + 7, cy - 3, col);
   cDraw.drawLine(cx + 3, cy - 4, cx + 7, cy - 2, col);
+}
+
+function drawTreatBerry(bx, by) {
+  const berry = [236, 72, 92];
+  const berryHi = [252, 134, 146];
+  const leaf = [94, 186, 88];
+  cDraw.fillCircle(bx, by, 5, berry);
+  cDraw.fillTriangle(bx - 5, by + 1, bx + 5, by + 1, bx, by + 8, berry);
+  cDraw.fillEllipse(bx - 2, by - 4, 3, 2, leaf);
+  cDraw.fillEllipse(bx + 2, by - 4, 3, 2, leaf);
+  cDraw.drawPixel(bx - 2, by - 1, berryHi);
+  cDraw.drawPixel(bx - 2, by + 2, [254, 244, 210]);
+  cDraw.drawPixel(bx + 2, by + 1, [254, 244, 210]);
+  cDraw.drawPixel(bx, by + 4, [254, 244, 210]);
 }
 
 function drawHeadphones(x, capX, capY, faceY, mini) {
@@ -1310,6 +1337,20 @@ function drawLightningBolt(topX, topY) {
   cDraw.drawLine(pts[2][0] + 1, pts[2][1], pts[2][0] + 15, pts[2][1] + 24, core);
 }
 
+function drawSproutArm(shX, shY, hx, hy, r, pal) {
+  const steps = 5;
+  for (let i = 0; i <= steps; i++) {
+    const px = shX + Math.trunc(((hx - shX) * i) / steps);
+    const py = shY + Math.trunc(((hy - shY) * i) / steps);
+    cDraw.fillCircle(px, py + 1, r + 1, pal.stemShadow);
+  }
+  for (let i = 0; i <= steps; i++) {
+    const px = shX + Math.trunc(((hx - shX) * i) / steps);
+    const py = shY + Math.trunc(((hy - shY) * i) / steps);
+    cDraw.fillCircle(px, py, r, pal.stemMain);
+  }
+}
+
 function drawSproutScaled(cx, cy, sc, pal, panicked, running, tSec) {
   const S = (v) => Math.max(1, Math.round(v * sc));
   const x = cx | 0;
@@ -1328,8 +1369,15 @@ function drawSproutScaled(cx, cy, sc, pal, panicked, running, tSec) {
   cDraw.fillRoundRect(x - Math.trunc(sw / 2), y - S(14), sw, sh, S(15), pal.stemMain);
 
   const armY = panicked ? (y - S(6) + kick) : (y + S(8) - Math.trunc(kick / 2));
-  cDraw.fillCircle(x - Math.trunc(sw / 2) - S(2), armY, S(5), pal.stemMain);
-  cDraw.fillCircle(x + Math.trunc(sw / 2) + S(2), panicked ? (y - S(6) - kick) : (y + S(8) + Math.trunc(kick / 2)), S(5), pal.stemMain);
+  const armY2 = panicked ? (y - S(6) - kick) : (y + S(8) + Math.trunc(kick / 2));
+  const shOff = Math.trunc(sw / 2) - S(5);
+  const handOff = Math.trunc(sw / 2) + S(3);
+  const shY = y + S(10);
+  const ar = Math.max(2, S(4));
+  for (let i = 0; i <= 4; i++) {
+    cDraw.fillCircle((x - shOff) + Math.trunc((-(handOff - shOff) * i) / 4), shY + Math.trunc(((armY - shY) * i) / 4), ar, pal.stemMain);
+    cDraw.fillCircle((x + shOff) + Math.trunc(((handOff - shOff) * i) / 4), shY + Math.trunc(((armY2 - shY) * i) / 4), ar, pal.stemMain);
+  }
 
   const capTilt = panicked ? S(4) : (running ? -S(3) : 0);
   const capY = y - S(27);
@@ -1524,16 +1572,19 @@ function drawSproutAwake(cx, baseY, pal, anim, d, mini) {
   cDraw.fillRoundRect(x - 22 - sx, y - 12, 44 + sx * 2, 41, 16, pal.stemShadow);
   cDraw.fillRoundRect(x - 20 - sx, y - 13, 40 + sx * 2, 38, 15, pal.stemMain);
 
-  // Little stubby kawaii arms
+  // Connected stubby kawaii arms anchored inside Sprout's stem body
+  const shL = x - 15 - sx;
+  const shR = x + 15 + sx;
+  const shY = y + 11;
   if (anim.isTornado) {
-    cDraw.fillCircle(x - 24 - sx, y - 10, 6, pal.stemMain);
-    cDraw.fillCircle(x + 24 + sx, y - 10, 6, pal.stemMain);
+    drawSproutArm(shL, shY - 3, x - 26 - sx, y - 9, 5, pal);
+    drawSproutArm(shR, shY - 3, x + 26 + sx, y - 9, 5, pal);
   } else if (anim.isHappy) {
-    cDraw.fillCircle(x - 26 - sx, y + 2, 6, pal.stemMain);
-    cDraw.fillCircle(x + 26 + sx, y + 2, 6, pal.stemMain);
+    drawSproutArm(shL, shY - 2, x - 28 - sx, y + 1, 5, pal);
+    drawSproutArm(shR, shY - 2, x + 28 + sx, y + 1, 5, pal);
   } else if (anim.hasBubble && (d.bubble_kind === "hydrate")) {
-    cDraw.fillCircle(x - 24 - sx, y + 12, 5, pal.stemMain);
-    cDraw.fillCircle(x + 27 + sx, y + 6, 6, pal.stemMain);
+    drawSproutArm(shL, shY, x - 25 - sx, y + 14, 5, pal);
+    drawSproutArm(shR, shY - 1, x + 29 + sx, y + 5, 5, pal);
     const dx = x + 34;
     const dy = y - 2;
     cDraw.fillCircle(dx, dy + 3, 6, [92, 194, 248]);
@@ -1541,11 +1592,11 @@ function drawSproutAwake(cx, baseY, pal, anim, d, mini) {
     cDraw.fillCircle(dx - 2, dy + 2, 2, [214, 244, 255]);
   } else if (anim.isDancing) {
     const wave = Math.trunc(Math.sin(anim.tSec * 6.5) * 8.0);
-    cDraw.fillCircle(x - 26 - sx, y + 6 - wave, 6, pal.stemMain);
-    cDraw.fillCircle(x + 26 + sx, y + 6 + wave, 6, pal.stemMain);
+    drawSproutArm(shL, shY - 1, x - 28 - sx, y + 7 - wave, 5, pal);
+    drawSproutArm(shR, shY - 1, x + 28 + sx, y + 7 + wave, 5, pal);
   } else {
-    cDraw.fillCircle(x - 24 - sx, y + 12, 5, pal.stemMain);
-    cDraw.fillCircle(x + 24 + sx, y + 12, 5, pal.stemMain);
+    drawSproutArm(shL, shY, x - 25 - sx, y + 15, 5, pal);
+    drawSproutArm(shR, shY, x + 25 + sx, y + 15, 5, pal);
   }
 
   // Cozy knit scarf when chilly or snowy (sits cleanly below smile and above feet)
@@ -1674,6 +1725,11 @@ function drawSproutAwake(cx, baseY, pal, anim, d, mini) {
   // Cozy headset & boom mic during "On Air" / Discord & Call Mode
   if (anim.isOnAir) {
     drawHeadphones(x, capX, capY, faceY, false);
+  }
+
+  // Wild strawberry treat held while munching
+  if (anim.treatMunching) {
+    drawTreatBerry(x + 28, y + 2 + Math.trunc(Math.sin(anim.tSec * 14.0) * 2.0));
   }
 
   // Idle Mini-Activities (tea, tiny book, watering wildflowers)
@@ -1823,7 +1879,24 @@ function drawPetScene(d, pal, anim, nowMs) {
     }
   }
 
-  // 3. Distant soft woodland pine silhouettes
+  // 3. Distant soft woodland pine silhouettes (with pastel rainbow on treat #3)
+  if (anim.treatKind === 3) {
+    const kArcCols = [[248, 128, 138], [254, 212, 124], [138, 224, 152], [146, 206, 250]];
+    for (let rIdx = 0; rIdx < 4; rIdx++) {
+      const rad = 104.0 - rIdx * 6.0;
+      let prevX = 120 - Math.trunc(rad);
+      let prevY = 172;
+      for (let i = 1; i <= 20; i++) {
+        const ang = Math.PI + (Math.PI * i) / 20.0;
+        const px = 120 + Math.round(Math.cos(ang) * rad);
+        const py = 172 + Math.round(Math.sin(ang) * (rad * 0.88));
+        cDraw.drawLine(prevX, prevY, px, py, kArcCols[rIdx]);
+        cDraw.drawLine(prevX, prevY + 1, px, py + 1, kArcCols[rIdx]);
+        prevX = px;
+        prevY = py;
+      }
+    }
+  }
   const treeCol = anim.isNight ? [32, 54, 48] : lerpRgb(pal.hillBack, anim.skyBot, 70);
   cDraw.fillTriangle(12, 156, 30, 112, 48, 156, treeCol);
   cDraw.fillTriangle(46, 158, 68, 120, 90, 158, treeCol);
@@ -1903,8 +1976,42 @@ function drawPetScene(d, pal, anim, nowMs) {
       } else {
         drawSproutAwake(78, 172, pal, anim, d, false);
       }
+    } else if (anim.treatKind === 4) {
+      const zx = 78 + Math.trunc(Math.sin(anim.tSec * 4.5) * 32.0);
+      const dir = Math.cos(anim.tSec * 4.5) >= 0.0 ? -1 : 1;
+      for (let di = 1; di <= 3; di++) {
+        cDraw.fillCircle(zx + dir * (di * 12), 198 - (di % 2) * 4, 5 - di, (di === 1) ? [254, 232, 152] : [238, 232, 214]);
+      }
+      drawSproutAwake(zx, 172, pal, anim, d, false);
     } else {
       drawSproutAwake(78, 172, pal, anim, d, false);
+      if (anim.treatKind === 1) {
+        for (let si = 0; si < 8; si++) {
+          const ang = anim.tSec * 3.0 + si * 0.7854;
+          const sx2 = 78 + Math.trunc(Math.cos(ang) * 50.0);
+          const sy2 = 158 + Math.trunc(Math.sin(ang) * 34.0);
+          const sc = (si % 2 === 0) ? [255, 236, 128] : [255, 168, 206];
+          cDraw.fillCircle(sx2, sy2, 2, sc);
+          cDraw.drawPixel(sx2 - 3, sy2, WHITE);
+          cDraw.drawPixel(sx2 + 3, sy2, WHITE);
+        }
+      } else if (anim.treatKind === 2) {
+        drawSproutAwake(126, 198, pal, anim, d, true);
+      }
+    }
+  }
+
+  // Treat Easter Egg #3: Three colorful fluttering butterflies
+  if (anim.treatKind === 3 && !anim.isSleeping) {
+    const kBCols = [[254, 168, 202], [254, 224, 124], [146, 224, 252]];
+    const flap = (Math.floor(nowMs / 100) % 2) === 0;
+    for (let bi = 0; bi < 3; bi++) {
+      const bp = (anim.tSec * (0.18 + 0.04 * bi) + bi * 0.34) % 1.0;
+      const bx = Math.trunc(bp * 250.0) - 10;
+      const by = 78 + bi * 24 + Math.trunc(Math.sin(anim.tSec * 3.5 + bi * 1.6) * 14.0);
+      cDraw.fillEllipse(bx - 4, by, flap ? 5 : 2, flap ? 4 : 3, kBCols[bi]);
+      cDraw.fillEllipse(bx + 4, by, flap ? 5 : 2, flap ? 4 : 3, kBCols[bi]);
+      cDraw.drawFastVLine(bx, by - 2, 5, [72, 54, 42]);
     }
   }
 
@@ -2420,6 +2527,24 @@ function wireEvents() {
     await apiCall("pet_sprout");
   };
   document.getElementById("btnPet").addEventListener("click", doPet);
+  document.getElementById("btnTreat").addEventListener("click", async () => {
+    const nextKind = ((Number(state.device.treats || 0)) % 4) + 1;
+    const now = performance.now();
+    localTreatKind = nextKind;
+    localTreatStart = now;
+    localTreatUntil = now + 8500;
+    spawnPreviewHearts(6);
+    const res = await apiCall("give_treat");
+    const kind = Number((res && res.device && res.device.treat_kind) || nextKind);
+    localTreatKind = kind;
+    const msgs = {
+      1: "Berry magic! Shimmering sparkles!",
+      2: "Surprise! A mini Sprout popped up!",
+      3: "Surprise! Rainbow & butterflies!",
+      4: "Surprise! Sugar zoomies!",
+    };
+    showToast(msgs[kind] || "Yum! Treat surprise!");
+  });
   document.querySelector(".cube-frame").addEventListener("click", doPet);
 
   document.getElementById("btnToggleMode").addEventListener("click", async () => {
