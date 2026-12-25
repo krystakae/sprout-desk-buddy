@@ -235,10 +235,10 @@ let state = {
   now_playing: { playing: false, title: "", artist: "" },
   on_air: { active: false, app: "", mic: false, cam: false },
   system_stats: { cpu: 0, ram: 0, gpu: -1, fullscreen: false, game_name: "" },
-  release: { current_version: "1.1.1", latest_version: "1.1.1", update_available: false },
+  release: { current_version: "1.1.2", latest_version: "1.1.2", update_available: false },
   usb_ports: [],
-  app_version: "1.1.1",
-  target_fw_version: "1.1.1",
+  app_version: "1.1.2",
+  target_fw_version: "1.1.2",
   cube_update_available: false,
   ota_bin_exists: true,
   start_with_windows: false,
@@ -275,8 +275,8 @@ function showToast(msg) {
 function spawnPreviewHearts(count = 5) {
   const mood = state.device.mood || "auto";
   const sleeping = (mood === "sleepy") || (mood === "auto" && Boolean(state.device.sleeping));
-  const ox = state.device.mode === "clock" ? 120 : (sleeping ? 178 : 78);
-  const oy = state.device.mode === "clock" ? 188 : (sleeping ? 152 : 134);
+  const ox = (state.device.mode === "clock" || state.device.mode === "potions") ? 120 : (sleeping ? 178 : 78);
+  const oy = (state.device.mode === "clock" || state.device.mode === "potions") ? 188 : (sleeping ? 152 : 134);
   const now = performance.now();
   for (let i = 0; i < count; i++) {
     localHearts.push({
@@ -374,7 +374,7 @@ function renderControls() {
   // Quick controls & stats
   const cubeFwPill = document.getElementById("cubeFwPill");
   const cubeFw = d.fw ? String(d.fw) : "";
-  const targetFw = state.target_fw_version || state.app_version || "1.1.1";
+  const targetFw = state.target_fw_version || state.app_version || "1.1.2";
   if (c.connected && cubeFw) {
     if (state.cube_update_available) {
       cubeFwPill.textContent = `Cube v${cubeFw} -> v${targetFw}`;
@@ -403,6 +403,7 @@ function renderControls() {
     crownBtn.title = pats >= 100 ? "Golden Friendship Crown (Unlocked!)" : `Unlocks at 100 pats (${pats}/100)`;
   }
   document.getElementById("btnToggleSleep").textContent = d.sleeping ? "☀ Wake Up" : "🌙 Tuck In";
+  document.getElementById("btnTreat").title = `Treats given: ${Number(d.treats || 0)} (4 rotating surprises!)`;
 
   // Theme chips
   document.querySelectorAll("#themeGrid .theme-chip").forEach((btn) => {
@@ -472,11 +473,26 @@ function renderControls() {
     }
   }
 
-  // Event Countdown inputs
+  // Event Countdown inputs & live status pill
   const cdLbl = document.getElementById("inpCountdownLabel");
   const cdDate = document.getElementById("inpCountdownDate");
   if (document.activeElement !== cdLbl) cdLbl.value = s.countdown_label || "";
   if (document.activeElement !== cdDate) cdDate.value = s.countdown_date || "";
+  const cdBadge = document.getElementById("countdownBadge");
+  if (s.countdown_label && s.countdown_date) {
+    const parts = String(s.countdown_date).split("-").map(Number);
+    if (parts.length === 3 && parts.every((n) => Number.isFinite(n) && n > 0)) {
+      const nowD = new Date();
+      const todayMid = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate());
+      const targetMid = new Date(parts[0], parts[1] - 1, parts[2]);
+      const diffDays = Math.round((targetMid - todayMid) / 86400000);
+      cdBadge.textContent = diffDays === 0 ? "Today!" : (diffDays === 1 ? "1d left" : (diffDays > 1 ? `${diffDays}d left` : "Passed"));
+    } else {
+      cdBadge.textContent = "Off";
+    }
+  } else {
+    cdBadge.textContent = "Off";
+  }
 
   // Game Auto-Quiet UI
   document.getElementById("chkGameQuiet").checked = s.game_quiet_enabled !== false;
@@ -503,6 +519,19 @@ function renderControls() {
   const lpEl = document.getElementById("selLongPress");
   if (document.activeElement !== dtEl) dtEl.value = String(d.double_tap_action || 0);
   if (document.activeElement !== lpEl) lpEl.value = String(d.long_press_action || 0);
+  const dtLabels = [
+    "Cycle between Pet, Clock & PC Potions views",
+    "Switch between Sprout's Log Home & Cozy Clock",
+    "Start or stop a 25-minute Focus timer",
+    "Give Sprout an extra head pat",
+  ];
+  const lpLabels = [
+    "Tuck Sprout into / wake from the mossy log home",
+    "Start or stop a 25-minute Focus timer",
+    "Toggle PC Potions stats view",
+  ];
+  document.getElementById("cheatDoubleTap").textContent = dtLabels[Number(d.double_tap_action || 0)] || dtLabels[0];
+  document.getElementById("cheatLongPress").textContent = lpLabels[Number(d.long_press_action || 0)] || lpLabels[0];
 
   // On Air / Discord & Call UI
   document.getElementById("chkOnAir").checked = s.on_air_enabled !== false;
@@ -637,7 +666,7 @@ function renderControls() {
   document.getElementById("chkWinNotify").checked = s.win_notifications !== false;
   document.getElementById("chkMinTray").checked = s.minimize_to_tray !== false;
   document.getElementById("chkAutoStart").checked = Boolean(state.start_with_windows);
-  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.1.1"}`;
+  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.1.2"}`;
 
   // Top-Bar Update Button & GitHub/Cube Update Drawer
   const rel = state.release || {};
@@ -654,7 +683,7 @@ function renderControls() {
   btnInstall.classList.toggle("hidden", !hasAppUpdate);
 
   const bannerText = document.getElementById("updateBannerText");
-  const appVer = state.app_version || "1.1.1";
+  const appVer = state.app_version || "1.1.2";
   if (hasAppUpdate && hasCubeUpdate) {
     bannerText.textContent = `✨ App v${rel.latest_version} & Cube v${targetFw} updates available!`;
   } else if (hasAppUpdate) {
@@ -782,7 +811,11 @@ const cDraw = {
   },
   drawText(txt, x, y, col, fontPx, weight = "600", align = "center", baseline = "middle") {
     ctx.fillStyle = rgbCss(col);
-    ctx.font = `${weight} ${fontPx}px 'Segoe UI', system-ui, sans-serif`;
+    const fontStr = `${weight} ${fontPx}px 'Segoe UI', system-ui, sans-serif`;
+    if (this._lastFontStr !== fontStr) {
+      this._lastFontStr = fontStr;
+      ctx.font = fontStr;
+    }
     ctx.textAlign = align;
     ctx.textBaseline = baseline;
     ctx.fillText(String(txt), x | 0, y | 0);
@@ -1166,7 +1199,7 @@ function drawSleepingSproutInDoor(cx, cy, pal, anim) {
   }
 }
 
-function drawLogHome(pal, anim) {
+function drawLogHome(pal, anim, nowMs) {
   // Cozy shadow under the log
   cDraw.fillEllipse(184, 194, 52, 10, pal.mossDark);
 
@@ -1266,7 +1299,6 @@ function drawLogHome(pal, anim) {
     cDraw.drawLine(206, 131, 226, 125, [56, 62, 54]);
     const lxs = [136, 150, 165, 180, 195, 210, 223];
     const lys = [126, 130, 129, 126, 129, 131, 127];
-    const nowMs = performance.now();
     for (let i = 0; i < 7; i++) {
       const twinkle = ((Math.floor(nowMs / 420) + i) % 3) !== 0;
       cDraw.fillCircle(lxs[i], lys[i], twinkle ? 2 : 1, twinkle ? kFairyCols[i % 4] : [110, 106, 94]);
@@ -1927,7 +1959,7 @@ function drawPetScene(d, pal, anim, nowMs) {
   cDraw.drawLine(136, 208, 139, 202, pal.mossLight);
 
   // 5. Little Mossy Log Home
-  drawLogHome(pal, anim);
+  drawLogHome(pal, anim, nowMs);
 
   // Rare Woodland Visitors: Robin perched on mossy roof
   if (anim.visitorKind === 3) {
@@ -2374,11 +2406,17 @@ function drawPreviewLoop(nowMs) {
   lastHeartUpdateMs = nowMs;
   const step = dt / 55.0; // Match ESP32 18 FPS (~55ms/frame) particle speed
 
-  localHearts = localHearts.filter((h) => nowMs - h.born < h.life);
-  for (let i = 0; i < localHearts.length; i++) {
-    const h = localHearts[i];
-    h.x += (h.vx + Math.sin(nowMs * 0.006 + i) * 0.22) * step;
-    h.y += h.vy * step;
+  if (localHearts.length > 0) {
+    let writeIdx = 0;
+    for (let i = 0; i < localHearts.length; i++) {
+      const h = localHearts[i];
+      if (nowMs - h.born < h.life) {
+        h.x += (h.vx + Math.sin(nowMs * 0.006 + i) * 0.22) * step;
+        h.y += h.vy * step;
+        localHearts[writeIdx++] = h;
+      }
+    }
+    localHearts.length = writeIdx;
   }
 
   const d = state.device;
@@ -2593,8 +2631,15 @@ function wireEvents() {
   document.getElementById("btnSaveBirthday").addEventListener("click", async () => {
     const mo = Number(document.getElementById("selBdayMonth").value || 0);
     const dy = Number(document.getElementById("inpBdayDay").value || 0);
-    await apiCall("set_birthday", mo, dy);
-    showToast(mo > 0 && dy > 0 ? "Birthday magic saved!" : "Birthday magic turned off");
+    const res = await apiCall("set_birthday", mo, dy);
+    const saved = res && res.settings ? String(res.settings.birthday_mmdd || "") : "";
+    if (saved) {
+      showToast("Birthday magic saved!");
+    } else if (mo > 0 && dy > 0) {
+      showToast("That date isn't valid for the selected month.");
+    } else {
+      showToast("Birthday magic turned off");
+    }
   });
 
   document.getElementById("btnSaveGestures").addEventListener("click", async () => {
@@ -2630,9 +2675,51 @@ function wireEvents() {
 
   document.querySelectorAll("#accGrid .pill-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (btn.dataset.acc === "crown" && Number(state.device.pats || 0) < 100) {
+        const left = 100 - Number(state.device.pats || 0);
+        showToast(`Pet Sprout ${left} more time${left === 1 ? "" : "s"} to unlock the Golden Crown!`);
+        return;
+      }
       await apiCall("set_accessory", btn.dataset.acc);
       showToast(`Accessory: ${btn.textContent.trim()}`);
     });
+  });
+
+  // Birthday month/day smart bounds UX
+  document.getElementById("selBdayMonth").addEventListener("change", (e) => {
+    const mo = Number(e.target.value || 0);
+    const dayEl = document.getElementById("inpBdayDay");
+    if (mo === 0) {
+      dayEl.value = "0";
+      return;
+    }
+    const maxDay = mo === 2 ? 29 : ([4, 6, 9, 11].includes(mo) ? 30 : 31);
+    dayEl.max = String(maxDay);
+    const curDay = Number(dayEl.value || 0);
+    if (curDay < 1) dayEl.value = "1";
+    else if (curDay > maxDay) dayEl.value = String(maxDay);
+  });
+
+  // Enter-key shortcuts on text inputs
+  const bindEnter = (inputId, btnId) => {
+    document.getElementById(inputId).addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        document.getElementById(btnId).click();
+      }
+    });
+  };
+  bindEnter("inpPetName", "btnSavePetName");
+  bindEnter("inpOutfitName", "btnSaveOutfit");
+  bindEnter("inpRemText", "btnAddReminder");
+  bindEnter("inpCity", "btnSetCity");
+  bindEnter("inpManualIp", "btnSaveManualIp");
+  bindEnter("inpCountdownLabel", "btnSaveCountdown");
+  document.getElementById("noteInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      document.getElementById("btnSendNote").click();
+    }
   });
 
   // Scheduled Daily Reminders
@@ -2711,17 +2798,23 @@ function wireEvents() {
     showToast("Refreshed USB COM ports");
   });
 
-  document.getElementById("btnUsbFlash").addEventListener("click", async () => {
+  document.getElementById("btnUsbFlash").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
     const port = document.getElementById("selUsbPort").value;
     const fb = document.getElementById("flashFeedback");
     if (!port) { fb.textContent = "Connect your NM-TV-1.54 cube via USB-C and refresh ports first."; return; }
+    btn.disabled = true;
     fb.textContent = `Flashing Sprout onto ${port} (keep cable connected, ~20s)...`;
-    const res = await apiCall("flash_cube_first_time", port, true);
-    if (res && res.ok) {
-      fb.textContent = res.message || "Flashed cleanly! Cube is rebooting now.";
-      showToast("Sprout flashed onto cube!");
-    } else {
-      fb.textContent = (res && res.error) || "USB flashing failed.";
+    try {
+      const res = await apiCall("flash_cube_first_time", port, true);
+      if (res && res.ok) {
+        fb.textContent = res.message || "Flashed cleanly! Cube is rebooting now.";
+        showToast("Sprout flashed onto cube!");
+      } else {
+        fb.textContent = (res && res.error) || "USB flashing failed.";
+      }
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -2808,16 +2901,22 @@ function wireEvents() {
   });
 
   // Weather city
-  document.getElementById("btnSetCity").addEventListener("click", async () => {
+  document.getElementById("btnSetCity").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
     const q = document.getElementById("inpCity").value.trim();
     const fb = document.getElementById("weatherFeedback");
+    btn.disabled = true;
     fb.textContent = "Looking up location & live weather...";
-    const res = await apiCall("lookup_and_set_location", q);
-    if (res && res.ok) {
-      fb.textContent = `Synced live weather for ${res.resolved_city}!`;
-      showToast("Weather synced to Sprout!");
-    } else {
-      fb.textContent = (res && res.error) || "Could not find location.";
+    try {
+      const res = await apiCall("lookup_and_set_location", q);
+      if (res && res.ok) {
+        fb.textContent = `Synced live weather for ${res.resolved_city}!`;
+        showToast("Weather synced to Sprout!");
+      } else {
+        fb.textContent = (res && res.error) || "Could not find location.";
+      }
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -2827,19 +2926,25 @@ function wireEvents() {
   });
 
   // Wi-Fi setup
-  document.getElementById("btnSaveWifi").addEventListener("click", async () => {
+  document.getElementById("btnSaveWifi").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
     const ssid = document.getElementById("inpSsid").value.trim();
     const pass = document.getElementById("inpWifiPass").value;
     const fb = document.getElementById("wifiFeedback");
     if (!ssid) { fb.textContent = "Please enter your Wi-Fi network name."; return; }
+    btn.disabled = true;
     fb.textContent = "Sending credentials & connecting cube (up to 12s)...";
-    const res = await apiCall("setup_wifi", ssid, pass);
-    const wr = res && res.wifi_setup_result;
-    if (wr && wr.connected) {
-      fb.textContent = `Connected! Cube IP: ${wr.ip} (sprout.local)`;
-      showToast("Sprout connected to Wi-Fi!");
-    } else {
-      fb.textContent = "Could not connect. Check your 2.4 GHz SSID & password.";
+    try {
+      const res = await apiCall("setup_wifi", ssid, pass);
+      const wr = res && res.wifi_setup_result;
+      if (wr && wr.connected) {
+        fb.textContent = `Connected! Cube IP: ${wr.ip} (sprout.local)`;
+        showToast("Sprout connected to Wi-Fi!");
+      } else {
+        fb.textContent = "Could not connect. Check your 2.4 GHz SSID & password.";
+      }
+    } finally {
+      btn.disabled = false;
     }
   });
 

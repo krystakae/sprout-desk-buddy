@@ -104,6 +104,7 @@ def main() -> None:
         if window_ref:
             try:
                 window_visible["flag"] = True
+                api.set_ui_visible(True)
                 window_ref[0].show()
                 window_ref[0].restore()
                 window_ref[0].evaluate_js("window.setPreviewPaused && window.setPreviewPaused(false);")
@@ -186,6 +187,7 @@ def main() -> None:
     def on_closing() -> bool:
         if not quitting["flag"] and api.minimize_to_tray:
             window_visible["flag"] = False
+            api.set_ui_visible(False)
             try:
                 window.evaluate_js("window.setPreviewPaused && window.setPreviewPaused(true);")
             except Exception:
@@ -204,6 +206,7 @@ def main() -> None:
     window.events.closing += on_closing
 
     def on_loaded() -> None:
+        api.set_ui_visible(not start_minimized)
         if start_minimized:
             try:
                 window.evaluate_js("window.setPreviewPaused && window.setPreviewPaused(true);")

@@ -44,7 +44,7 @@
     <!-- Cozy Update & Firmware Drawer (auto-shown when updates exist or when Update is clicked) -->
     <div id="updateBanner" class="update-banner hidden">
       <div class="update-banner-info">
-        <span id="updateBannerText">App v1.1.1 · Cube offline</span>
+        <span id="updateBannerText">App v1.1.2 · Cube offline</span>
         <div id="updateStatusMsg" class="update-status-msg"></div>
       </div>
       <div class="btn-group">
@@ -224,7 +224,10 @@
           </div>
 
           <div class="card">
-            <span class="card-title">Event Countdown Pill</span>
+            <div class="card-title-row">
+              <span class="card-title">Event Countdown Pill</span>
+              <span id="countdownBadge" class="pill-stat">Off</span>
+            </div>
             <p class="helper">Set an upcoming special date to show a cute countdown alternating on Clock view.</p>
             <div class="form-row">
               <input id="inpCountdownLabel" type="text" maxlength="18" placeholder="e.g., Vacation" />
@@ -361,8 +364,8 @@
             <span class="card-title">Top Button Cheat Sheet</span>
             <ul class="gesture-list">
               <li><strong>Single tap:</strong> Pet Sprout (hearts &amp; happy bounce, or sleepy blush if tucked in)</li>
-              <li><strong>Double tap:</strong> Switch between Sprout's Log Home &amp; Cozy Clock (with Now Playing!)</li>
-              <li><strong>Long press:</strong> Tuck Sprout into / wake from the mossy log home</li>
+              <li><strong>Double tap:</strong> <span id="cheatDoubleTap">Cycle Pet / Clock / Potions</span></li>
+              <li><strong>Long press:</strong> <span id="cheatLongPress">Tuck Sprout into / wake from the mossy log home</span></li>
             </ul>
           </div>
         </div>
@@ -563,7 +566,7 @@
           <div class="card">
             <div class="card-title-row">
               <span class="card-title">Windows App Preferences</span>
-              <span id="appVersionPill" class="pill-stat">v1.1.1</span>
+              <span id="appVersionPill" class="pill-stat">v1.1.2</span>
             </div>
             <div class="pref-row">
               <div>

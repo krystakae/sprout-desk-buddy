@@ -124,13 +124,14 @@ def _classify_packaged(pkg_name: str, is_cam: bool) -> tuple[int, str] | None:
     return None
 
 
-def _scan_capability(cap: str, min_start_ft: int, running: set[str]) -> tuple[bool, list[tuple[int, str]]]:
+def _collect_candidates(cap: str, min_start_ft: int) -> list[tuple[bool, bool, str]]:
+    """Collect active ConsentStore entries before touching process enumeration."""
     is_cam = cap == "webcam"
     base = rf"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{cap}"
-    any_active = False
-    matches: list[tuple[int, str]] = []
+    cands: list[tuple[bool, bool, str]] = []
 
     for sub in ("", r"\NonPackaged"):
+        is_non_pkg = sub == r"\NonPackaged"
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base + sub) as root:
                 i = 0
@@ -152,37 +153,53 @@ def _scan_capability(cap: str, min_start_ft: int, running: set[str]) -> tuple[bo
                     if not (start_ft and stop_ft == 0 and start_ft >= min_start_ft):
                         continue
 
-                    if sub == r"\NonPackaged":
+                    if is_non_pkg:
                         exe = name.split("#")[-1].lower()
-                        if exe in _IGNORED_EXES or exe not in running:
+                        if exe in _IGNORED_EXES:
                             continue
-                        any_active = True
-                        matches.append(_classify_non_packaged(exe, is_cam))
+                        cands.append((is_cam, True, exe))
                     else:
-                        cls = _classify_packaged(name, is_cam)
-                        if cls is not None:
-                            any_active = True
-                            matches.append(cls)
+                        cands.append((is_cam, False, name))
         except OSError:
             pass
 
-    return any_active, matches
+    return cands
 
 
 def get_call_status() -> dict[str, Any]:
     """Return local Windows mic/webcam call state without external APIs or hooks."""
     try:
         min_start_ft = _get_boot_filetime() - _BOOT_SKEW_100NS
-        running = _get_running_exes()
-        mic_active, mic_matches = _scan_capability("microphone", min_start_ft, running)
-        cam_active, cam_matches = _scan_capability("webcam", min_start_ft, running)
-        all_matches = mic_matches + cam_matches
-        if not all_matches:
+        cands = _collect_candidates("microphone", min_start_ft) + _collect_candidates("webcam", min_start_ft)
+        if not cands:
             return {"active": False, "app": "", "mic": False, "cam": False}
-        all_matches.sort(key=lambda item: item[0], reverse=True)
+
+        # Only enumerate running processes when at least one non-packaged app looks active
+        running = _get_running_exes() if any(is_non_pkg for _, is_non_pkg, _ in cands) else set()
+        mic_active = False
+        cam_active = False
+        matches: list[tuple[int, str]] = []
+        for is_cam, is_non_pkg, ident in cands:
+            if is_non_pkg:
+                if ident not in running:
+                    continue
+                cls = _classify_non_packaged(ident, is_cam)
+            else:
+                cls = _classify_packaged(ident, is_cam)
+                if cls is None:
+                    continue
+            if is_cam:
+                cam_active = True
+            else:
+                mic_active = True
+            matches.append(cls)
+
+        if not matches:
+            return {"active": False, "app": "", "mic": False, "cam": False}
+        matches.sort(key=lambda item: item[0], reverse=True)
         return {
             "active": True,
-            "app": all_matches[0][1],
+            "app": matches[0][1],
             "mic": mic_active,
             "cam": cam_active,
         }

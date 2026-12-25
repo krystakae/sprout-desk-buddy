@@ -62,6 +62,11 @@ _pdh_query: Any = None
 _pdh_counter: Any = None
 _pdh_failed = False
 
+# Cached last readings so idle polls can skip PDH allocations
+_last_cpu = 0
+_last_ram = 0
+_last_gpu = -1
+
 
 def _ft_to_int(ft: _FILETIME) -> int:
     return (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
@@ -221,16 +226,20 @@ def _read_fullscreen_game() -> tuple[bool, str]:
         return (False, "")
 
 
-def get_system_stats() -> dict[str, Any]:
+def get_system_stats(include_perf: bool = True) -> dict[str, Any]:
     """Return local PC CPU%, RAM%, GPU%, and fullscreen/game auto-quiet state."""
-    cpu = _read_cpu_pct()
-    ram = _read_ram_pct()
-    gpu = _read_gpu_pct()
+    global _last_cpu, _last_ram, _last_gpu
+    if include_perf:
+        _last_cpu = _read_cpu_pct()
+        _last_ram = _read_ram_pct()
+        gpu_val = _read_gpu_pct()
+        if gpu_val >= 0 or _last_gpu < 0:
+            _last_gpu = gpu_val
     fullscreen, game_name = _read_fullscreen_game()
     return {
-        "cpu": cpu,
-        "ram": ram,
-        "gpu": gpu,
+        "cpu": _last_cpu,
+        "ram": _last_ram,
+        "gpu": _last_gpu,
         "fullscreen": fullscreen,
         "game_name": game_name,
     }

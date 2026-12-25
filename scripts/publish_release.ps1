@@ -28,11 +28,13 @@ Set-Content $cfgPath $cTxt -NoNewline
 $htmlPath = Join-Path $projDir "app\ui\index.html"
 $hTxt = Get-Content $htmlPath -Raw
 $hTxt = $hTxt -replace 'id="appVersionPill" class="pill-stat">v[^<]+<', "id=`"appVersionPill`" class=`"pill-stat`">v$cleanVer<"
+$hTxt = $hTxt -replace 'id="updateBannerText">App v[^ ]+ ', "id=`"updateBannerText`">App v$cleanVer "
 Set-Content $htmlPath $hTxt -NoNewline
 
 $jsPath = Join-Path $projDir "app\ui\app.js"
 $jTxt = Get-Content $jsPath -Raw
 $jTxt = $jTxt -replace 'app_version: "[^"]+"', "app_version: `"$cleanVer`""
+$jTxt = $jTxt -replace 'target_fw_version: "[^"]+"', "target_fw_version: `"$cleanVer`""
 $jTxt = $jTxt -replace 'current_version: "[^"]+", latest_version: "[^"]+"', "current_version: `"$cleanVer`", latest_version: `"$cleanVer`""
 $jTxt = $jTxt -replace 'state\.app_version \|\| "[^"]+"', "state.app_version || `"$cleanVer`""
 Set-Content $jsPath $jTxt -NoNewline

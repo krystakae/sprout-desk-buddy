@@ -13,7 +13,7 @@
 #define TOUCH_PIN 32
 #endif
 
-#define FW_VERSION "1.1.1"
+#define FW_VERSION "1.1.2"
 #define DEVICE_HOSTNAME "sprout"
 #define SCREEN_W 240
 #define SCREEN_H 240

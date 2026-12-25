@@ -219,6 +219,8 @@ class SproutApi:
         self._current_call: dict[str, Any] = {"active": False, "app": "", "mic": False, "cam": False}
         self._last_sys_sent: tuple[bool, str, int, int, int] = (False, "", -1, -1, -1)
         self._current_sys_stats: dict[str, Any] = {"cpu": 0, "ram": 0, "gpu": -1, "fullscreen": False, "game_name": ""}
+        self._last_countdown_date_checked: str = ""
+        self._ui_visible: bool = True
         self._release_info: dict[str, Any] = {
             "ok": True,
             "current_version": APP_VERSION,
@@ -236,6 +238,9 @@ class SproutApi:
 
     def set_quit_callback(self, cb: Callable[[], None]) -> None:
         self._on_quit_app = cb
+
+    def set_ui_visible(self, visible: bool) -> None:
+        self._ui_visible = bool(visible)
 
     def _is_game_quiet(self) -> bool:
         return bool(self._settings.get("game_quiet_enabled", True) and self._current_sys_stats.get("fullscreen"))
@@ -360,8 +365,14 @@ class SproutApi:
                     self._last_media_sent = (False, "", "")
                     self._last_call_sent = (False, "")
                     self._last_sys_sent = (False, "", -1, -1, -1)
+                    self._last_countdown_date_checked = datetime.date.today().isoformat()
                     self._push_countdown_to_cube()
                     self._push_birthday_to_cube()
+                else:
+                    today_iso = datetime.date.today().isoformat()
+                    if today_iso != self._last_countdown_date_checked:
+                        self._last_countdown_date_checked = today_iso
+                        self._push_countdown_to_cube()
                 # Sync PC local time right on connect and every 30 minutes
                 if (not was_connected) or (now - self._last_time_sync > 1800):
                     self._sync_time_to_cube()
@@ -451,7 +462,8 @@ class SproutApi:
             log.info("On Air status changed: active=%s app=%s mic=%s cam=%s", active, app_ascii, info.get("mic"), info.get("cam"))
 
     def _sync_system_stats(self, now: float) -> None:
-        stats = get_system_stats()
+        in_potions = self.transport.last_status.get("mode") == "potions"
+        stats = get_system_stats(include_perf=(self._ui_visible or in_potions))
         self._current_sys_stats = stats
         quiet = bool(self._settings.get("game_quiet_enabled", True) and stats.get("fullscreen"))
         game_name = _sanitize_ascii(str(stats.get("game_name") or ""), 22) if quiet else ""
@@ -459,10 +471,20 @@ class SproutApi:
         ram = int(stats.get("ram", 0))
         gpu = int(stats.get("gpu", -1))
 
-        in_potions = self.transport.last_status.get("mode") == "potions"
         quiet_changed = (quiet, game_name) != (self._last_sys_sent[0], self._last_sys_sent[1])
-        stats_changed = (cpu, ram, gpu) != (self._last_sys_sent[2], self._last_sys_sent[3], self._last_sys_sent[4])
-        if quiet_changed or (in_potions and stats_changed) or (stats_changed and (now - self._last_sys_push >= 15.0)):
+        first_potions = in_potions and (self._last_sys_sent[2] < 0)
+        potions_delta = in_potions and (
+            first_potions
+            or (
+                (now - self._last_sys_push >= 2.5)
+                and (
+                    abs(cpu - self._last_sys_sent[2]) >= 2
+                    or abs(ram - self._last_sys_sent[3]) >= 2
+                    or abs(gpu - self._last_sys_sent[4]) >= 2
+                )
+            )
+        )
+        if quiet_changed or potions_delta:
             self._last_sys_sent = (quiet, game_name, cpu, ram, gpu)
             self._last_sys_push = now
             self.transport.send_command({
@@ -891,7 +913,14 @@ class SproutApi:
 
     def set_birthday(self, month: int, day: int) -> dict[str, Any]:
         m, d = int(month or 0), int(day or 0)
-        mmdd = f"{m:02d}-{d:02d}" if (1 <= m <= 12 and 1 <= d <= 31) else ""
+        mmdd = ""
+        if 1 <= m <= 12 and 1 <= d <= 31:
+            try:
+                # Use leap year 2024 so Feb 29 is allowed while invalid dates like Feb 31 are rejected
+                datetime.date(2024, m, d)
+                mmdd = f"{m:02d}-{d:02d}"
+            except ValueError:
+                mmdd = ""
         with self._settings_lock:
             self._settings["birthday_mmdd"] = mmdd
             self._save_settings()
@@ -929,17 +958,20 @@ class SproutApi:
         if not clean:
             return self.get_state()
         st = self.transport.last_status
+        acc = str(st.get("accessory") or "seasonal")
+        if acc == "crown" and int(st.get("pats") or 0) < 100:
+            acc = "seasonal"
         outfit = {
             "id": uuid.uuid4().hex[:8],
             "name": clean,
             "theme": str(st.get("theme") or "classic"),
-            "accessory": str(st.get("accessory") or "seasonal"),
+            "accessory": acc,
             "mode": str(st.get("mode") or "pet"),
         }
         with self._settings_lock:
             outfits = self._settings.setdefault("outfits", [])
             outfits.append(outfit)
-            self._settings["outfits"] = outfits[:8]
+            self._settings["outfits"] = outfits[-8:]
             self._save_settings()
         return self.get_state()
 
@@ -951,9 +983,17 @@ class SproutApi:
                     target = dict(o)
                     break
         if target:
-            self.transport.send_command({"cmd": "set_theme", "theme": target.get("theme", "classic")})
-            self.transport.send_command({"cmd": "set_accessory", "accessory": target.get("accessory", "seasonal")})
-            self.transport.send_command({"cmd": "set_mode", "mode": target.get("mode", "pet")})
+            mode = str(target.get("mode") or "pet")
+            self.transport.send_command({
+                "cmd": "apply_outfit",
+                "theme": target.get("theme", "classic"),
+                "accessory": target.get("accessory", "seasonal"),
+                "mode": mode,
+            })
+            if mode == "potions":
+                self._last_sys_sent = (False, "", -1, -1, -1)
+                self._last_sys_push = 0.0
+                self._sync_system_stats(time.monotonic())
         return self.get_state()
 
     def delete_outfit(self, oid: str) -> dict[str, Any]:

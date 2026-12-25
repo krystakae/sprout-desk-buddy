@@ -223,7 +223,7 @@ void triggerPetReaction(bool fromTouch) {
 
     bool visuallySleeping = (rt.moodOverride == MoodOverride::Sleepy) ||
                             (rt.moodOverride == MoodOverride::Auto && rt.sleeping);
-    if (cfg.mode == ScreenMode::Clock) {
+    if (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) {
         renderer.triggerHearts(120, 188, visuallySleeping ? 2 : 5);
     } else if (visuallySleeping) {
         // Gentle sleepy heart above log home doorway!
@@ -249,6 +249,20 @@ bool isScheduledSleepTime() {
     }
 }
 
+void saveQuickPrefs(bool modeChanged, bool themeChanged, bool accChanged) {
+    if (!modeChanged && !themeChanged && !accChanged) return;
+    prefs.begin("sprout", false);
+    if (modeChanged) prefs.putUChar("mode", (uint8_t)cfg.mode);
+    if (themeChanged) prefs.putUChar("theme", (uint8_t)cfg.theme);
+    if (accChanged) prefs.putUChar("acc", (uint8_t)cfg.accessory);
+    prefs.end();
+}
+
+void clearWakeAnimations() {
+    rt.happyDurMs = 0;
+    rt.treatDurMs = 0;
+}
+
 void updateSleepSchedule() {
     unsigned long now = millis();
     if (now - lastScheduleCheckMs < 5000UL) return;
@@ -265,6 +279,7 @@ void updateSleepSchedule() {
             if (schedSleep) {
                 rt.moodOverride = MoodOverride::Auto;
                 rt.timeOverride = TimeOverride::Auto;
+                clearWakeAnimations();
             }
             applyBacklight();
         }
@@ -278,10 +293,14 @@ void updateSleepSchedule() {
         if (schedSleep) {
             rt.moodOverride = MoodOverride::Auto;
             rt.timeOverride = TimeOverride::Auto;
+            clearWakeAnimations();
         }
         applyBacklight();
     } else if (!rt.manualSleepOverride && rt.sleeping != schedSleep) {
         rt.sleeping = schedSleep;
+        if (schedSleep) {
+            clearWakeAnimations();
+        }
         applyBacklight();
     }
 }
@@ -345,7 +364,8 @@ String handleCommandJson(const String& raw, const char* transportName) {
         rt.treatDurMs = 8500UL;
         rt.happyStartMs = now;
         rt.happyDurMs = 4500UL;
-        renderer.triggerHearts(cfg.mode == ScreenMode::Clock ? 120 : 78, 134, 6);
+        renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
+                               (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 188 : 134, 6);
         const char* msg = "Yum! Berry magic!";
         if (rt.treatKind == 2) msg = "A mini Sprout appeared!";
         else if (rt.treatKind == 3) msg = "Rainbow treat magic!";
@@ -360,10 +380,13 @@ String handleCommandJson(const String& raw, const char* transportName) {
 
     if (strcmp(cmd, "set_mode") == 0) {
         const char* m = doc["mode"] | "pet";
-        if (strcasecmp(m, "clock") == 0) cfg.mode = ScreenMode::Clock;
-        else if (strcasecmp(m, "potions") == 0) cfg.mode = ScreenMode::Potions;
-        else cfg.mode = ScreenMode::Pet;
-        saveConfig();
+        ScreenMode nextMode = ScreenMode::Pet;
+        if (strcasecmp(m, "clock") == 0) nextMode = ScreenMode::Clock;
+        else if (strcasecmp(m, "potions") == 0) nextMode = ScreenMode::Potions;
+        if (nextMode != cfg.mode) {
+            cfg.mode = nextMode;
+            saveQuickPrefs(true, false, false);
+        }
         return buildStatusJson();
     }
 
@@ -384,16 +407,34 @@ String handleCommandJson(const String& raw, const char* transportName) {
     }
 
     if (strcmp(cmd, "set_birthday") == 0) {
-        cfg.bdayMonth = constrain(doc["month"] | 0, 0, 12);
-        cfg.bdayDay = constrain(doc["day"] | 0, 0, 31);
-        saveConfig();
+        uint8_t nextMo = constrain(doc["month"] | 0, 0, 12);
+        uint8_t nextDy = constrain(doc["day"] | 0, 0, 31);
+        if (nextMo == 0 || nextDy == 0) {
+            nextMo = 0;
+            nextDy = 0;
+        }
+        if (nextMo != cfg.bdayMonth || nextDy != cfg.bdayDay) {
+            cfg.bdayMonth = nextMo;
+            cfg.bdayDay = nextDy;
+            prefs.begin("sprout", false);
+            prefs.putUChar("bmo", cfg.bdayMonth);
+            prefs.putUChar("bdy", cfg.bdayDay);
+            prefs.end();
+        }
         return buildStatusJson();
     }
 
     if (strcmp(cmd, "set_gestures") == 0) {
-        cfg.doubleTapAction = constrain(doc["double_tap"] | 0, 0, 3);
-        cfg.longPressAction = constrain(doc["long_press"] | 0, 0, 2);
-        saveConfig();
+        uint8_t nextDt = constrain(doc["double_tap"] | 0, 0, 3);
+        uint8_t nextLp = constrain(doc["long_press"] | 0, 0, 2);
+        if (nextDt != cfg.doubleTapAction || nextLp != cfg.longPressAction) {
+            cfg.doubleTapAction = nextDt;
+            cfg.longPressAction = nextLp;
+            prefs.begin("sprout", false);
+            prefs.putUChar("dtact", cfg.doubleTapAction);
+            prefs.putUChar("lpact", cfg.longPressAction);
+            prefs.end();
+        }
         return buildStatusJson();
     }
 
@@ -419,8 +460,11 @@ String handleCommandJson(const String& raw, const char* transportName) {
     }
 
     if (strcmp(cmd, "set_theme") == 0) {
-        cfg.theme = themeFromName(doc["theme"] | "classic");
-        saveConfig();
+        ThemeId nextTheme = themeFromName(doc["theme"] | "classic");
+        if (nextTheme != cfg.theme) {
+            cfg.theme = nextTheme;
+            saveQuickPrefs(false, true, false);
+        }
         return buildStatusJson();
     }
 
@@ -429,7 +473,8 @@ String handleCommandJson(const String& raw, const char* transportName) {
         if (rt.moodOverride == MoodOverride::Happy) {
             rt.happyStartMs = millis();
             rt.happyDurMs = 4000UL;
-            renderer.triggerHearts(cfg.mode == ScreenMode::Clock ? 120 : 78, 140, 4);
+            bool centered = (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions);
+            renderer.triggerHearts(centered ? 120 : 78, centered ? 188 : 140, 4);
         }
         return buildStatusJson();
     }
@@ -440,8 +485,44 @@ String handleCommandJson(const String& raw, const char* transportName) {
     }
 
     if (strcmp(cmd, "set_accessory") == 0) {
-        cfg.accessory = accessoryFromName(doc["accessory"] | "seasonal");
-        saveConfig();
+        AccessoryPref nextAcc = accessoryFromName(doc["accessory"] | "seasonal");
+        if (nextAcc == AccessoryPref::Crown && cfg.pats < 100) {
+            return buildStatusJson();
+        }
+        if (nextAcc != cfg.accessory) {
+            cfg.accessory = nextAcc;
+            saveQuickPrefs(false, false, true);
+        }
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "apply_outfit") == 0) {
+        bool modeChanged = false, themeChanged = false, accChanged = false;
+        if (doc["mode"].is<const char*>()) {
+            const char* m = doc["mode"].as<const char*>();
+            ScreenMode nextMode = ScreenMode::Pet;
+            if (strcasecmp(m, "clock") == 0) nextMode = ScreenMode::Clock;
+            else if (strcasecmp(m, "potions") == 0) nextMode = ScreenMode::Potions;
+            if (nextMode != cfg.mode) {
+                cfg.mode = nextMode;
+                modeChanged = true;
+            }
+        }
+        if (doc["theme"].is<const char*>()) {
+            ThemeId nextTheme = themeFromName(doc["theme"].as<const char*>());
+            if (nextTheme != cfg.theme) {
+                cfg.theme = nextTheme;
+                themeChanged = true;
+            }
+        }
+        if (doc["accessory"].is<const char*>()) {
+            AccessoryPref nextAcc = accessoryFromName(doc["accessory"].as<const char*>());
+            if (!(nextAcc == AccessoryPref::Crown && cfg.pats < 100) && nextAcc != cfg.accessory) {
+                cfg.accessory = nextAcc;
+                accChanged = true;
+            }
+        }
+        saveQuickPrefs(modeChanged, themeChanged, accChanged);
         return buildStatusJson();
     }
 
@@ -498,6 +579,7 @@ String handleCommandJson(const String& raw, const char* transportName) {
         rt.sleeping = target;
         if (target) {
             rt.moodOverride = MoodOverride::Auto;
+            clearWakeAnimations();
         }
         rt.manualSleepOverride = true;
         applyBacklight();
@@ -728,6 +810,7 @@ void handleTouch() {
             rt.sleeping = !rt.sleeping;
             if (rt.sleeping) {
                 rt.moodOverride = MoodOverride::Auto;
+                clearWakeAnimations();
             }
             rt.manualSleepOverride = true;
             applyBacklight();

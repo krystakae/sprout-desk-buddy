@@ -114,6 +114,7 @@ public:
                  _cfg->lat, _cfg->lon);
 
         HTTPClient http;
+        http.setConnectTimeout(1500);
         http.setTimeout(2500);
         http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
         if (!http.begin(url)) {
