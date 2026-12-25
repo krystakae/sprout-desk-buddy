@@ -5,28 +5,60 @@
 #include "config.h"
 #include "themes.h"
 
-// Lightweight viewport-offset wrapper over a 240x48 TFT_eSprite strip.
-// Gives 100% flicker-free full-screen cottagecore animations in only ~23 KB RAM!
+// Lightweight viewport-offset wrapper over a 240x48 TFT_eSprite strip with fast Y-bounds culling.
+// Skips ~75% of off-band ellipse/circle sqrt loops & font decodes while using only ~23 KB RAM!
 struct BandCanvas {
     TFT_eSprite& s;
     int oy; // band top Y in screen coordinates
 
-    inline void fillRect(int x, int y, int w, int h, uint16_t c) { s.fillRect(x, y - oy, w, h, c); }
-    inline void drawRect(int x, int y, int w, int h, uint16_t c) { s.drawRect(x, y - oy, w, h, c); }
-    inline void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) { s.fillRoundRect(x, y - oy, w, h, r, c); }
-    inline void drawRoundRect(int x, int y, int w, int h, int r, uint16_t c) { s.drawRoundRect(x, y - oy, w, h, r, c); }
-    inline void fillCircle(int x, int y, int r, uint16_t c) { s.fillCircle(x, y - oy, r, c); }
-    inline void drawCircle(int x, int y, int r, uint16_t c) { s.drawCircle(x, y - oy, r, c); }
-    inline void fillEllipse(int x, int y, int rx, int ry, uint16_t c) { s.fillEllipse(x, y - oy, rx, ry, c); }
-    inline void drawEllipse(int x, int y, int rx, int ry, uint16_t c) { s.drawEllipse(x, y - oy, rx, ry, c); }
-    inline void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) {
-        s.fillTriangle(x0, y0 - oy, x1, y1 - oy, x2, y2 - oy, c);
+    inline bool overlaps(int top, int bot) const {
+        return (bot >= oy) && (top < oy + BAND_H);
     }
-    inline void drawLine(int x0, int y0, int x1, int y1, uint16_t c) { s.drawLine(x0, y0 - oy, x1, y1 - oy, c); }
-    inline void drawFastHLine(int x, int y, int w, uint16_t c) { s.drawFastHLine(x, y - oy, w, c); }
-    inline void drawFastVLine(int x, int y, int h, uint16_t c) { s.drawFastVLine(x, y - oy, h, c); }
-    inline void drawPixel(int x, int y, uint16_t c) { s.drawPixel(x, y - oy, c); }
-    inline void drawString(const char* txt, int x, int y, int font) { s.drawString(txt, x, y - oy, font); }
+
+    inline void fillRect(int x, int y, int w, int h, uint16_t c) {
+        if (h > 0 && overlaps(y, y + h - 1)) s.fillRect(x, y - oy, w, h, c);
+    }
+    inline void drawRect(int x, int y, int w, int h, uint16_t c) {
+        if (h > 0 && overlaps(y, y + h - 1)) s.drawRect(x, y - oy, w, h, c);
+    }
+    inline void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) {
+        if (h > 0 && overlaps(y, y + h - 1)) s.fillRoundRect(x, y - oy, w, h, r, c);
+    }
+    inline void drawRoundRect(int x, int y, int w, int h, int r, uint16_t c) {
+        if (h > 0 && overlaps(y, y + h - 1)) s.drawRoundRect(x, y - oy, w, h, r, c);
+    }
+    inline void fillCircle(int x, int y, int r, uint16_t c) {
+        if (overlaps(y - r, y + r)) s.fillCircle(x, y - oy, r, c);
+    }
+    inline void drawCircle(int x, int y, int r, uint16_t c) {
+        if (overlaps(y - r, y + r)) s.drawCircle(x, y - oy, r, c);
+    }
+    inline void fillEllipse(int x, int y, int rx, int ry, uint16_t c) {
+        if (overlaps(y - ry, y + ry)) s.fillEllipse(x, y - oy, rx, ry, c);
+    }
+    inline void drawEllipse(int x, int y, int rx, int ry, uint16_t c) {
+        if (overlaps(y - ry, y + ry)) s.drawEllipse(x, y - oy, rx, ry, c);
+    }
+    inline void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) {
+        int top = min(y0, min(y1, y2));
+        int bot = max(y0, max(y1, y2));
+        if (overlaps(top, bot)) s.fillTriangle(x0, y0 - oy, x1, y1 - oy, x2, y2 - oy, c);
+    }
+    inline void drawLine(int x0, int y0, int x1, int y1, uint16_t c) {
+        if (overlaps(min(y0, y1), max(y0, y1))) s.drawLine(x0, y0 - oy, x1, y1 - oy, c);
+    }
+    inline void drawFastHLine(int x, int y, int w, uint16_t c) {
+        if (y >= oy && y < oy + BAND_H) s.drawFastHLine(x, y - oy, w, c);
+    }
+    inline void drawFastVLine(int x, int y, int h, uint16_t c) {
+        if (h > 0 && overlaps(y, y + h - 1)) s.drawFastVLine(x, y - oy, h, c);
+    }
+    inline void drawPixel(int x, int y, uint16_t c) {
+        if (y >= oy && y < oy + BAND_H) s.drawPixel(x, y - oy, c);
+    }
+    inline void drawString(const char* txt, int x, int y, int font) {
+        if (overlaps(y - 32, y + 32)) s.drawString(txt, x, y - oy, font);
+    }
 };
 
 struct HeartParticle {
@@ -65,7 +97,8 @@ public:
         }
     }
 
-    void renderFrame(const SproutConfig& cfg, const SproutRuntime& rt) {
+    void renderFrame(const SproutConfig& cfg, SproutRuntime& rt, void (*midFramePump)() = nullptr) {
+        uint32_t t0 = micros();
         unsigned long now = millis();
         updateParticles(now);
 
@@ -82,7 +115,11 @@ public:
                 drawPetScene(c, cfg, rt, pal, anim, now);
             }
             _strip.pushSprite(0, bandY);
+            if (midFramePump && bandY == BAND_H * 2) {
+                midFramePump();
+            }
         }
+        rt.lastFrameUs = micros() - t0;
     }
 
 private:
@@ -123,10 +160,10 @@ private:
         FrameAnim a{};
         a.tSec = now * 0.001f;
         a.isSleeping = (rt.moodOverride == MoodOverride::Sleepy) || (rt.moodOverride == MoodOverride::Auto && rt.sleeping);
-        a.isHappy = (now < rt.happyUntilMs) || (rt.moodOverride == MoodOverride::Happy);
+        a.isHappy = isSpanActive(now, rt.happyStartMs, rt.happyDurMs) || (rt.moodOverride == MoodOverride::Happy);
         a.isFocusing = rt.timerRunning;
-        a.isConfetti = (now < rt.confettiUntilMs);
-        a.hasBubble = (rt.bubbleText[0] != '\0') && (now < rt.bubbleUntilMs);
+        a.isConfetti = isSpanActive(now, rt.confettiStartMs, rt.confettiDurMs);
+        a.hasBubble = (rt.bubbleText[0] != '\0') && isSpanActive(now, rt.bubbleStartMs, rt.bubbleDurMs);
         a.activeAcc = resolveActiveAccessory(cfg.accessory, rt.year, rt.month, rt.day);
 
         // Determine time-of-day sky phase (respecting manual Time-of-Day preview!)
@@ -270,11 +307,21 @@ private:
     // --- Shared drawing primitives ---
 
     void drawGradientBg(BandCanvas& c, uint16_t topCol, uint16_t botCol, int maxY) {
+        if (maxY != _lastGradMaxY || topCol != _lastGradTop || botCol != _lastGradBot) {
+            _lastGradTop = topCol;
+            _lastGradBot = botCol;
+            _lastGradMaxY = maxY;
+            int denom = max(1, maxY - 1);
+            int limit = min(maxY, SCREEN_H);
+            for (int y = 0; y < limit; y++) {
+                uint8_t t = (uint8_t)((y * 255) / denom);
+                _gradLut[y] = lerp565(topCol, botCol, t);
+            }
+        }
         int yStart = c.oy;
-        int yEnd = min(c.oy + BAND_H, maxY);
+        int yEnd = min(c.oy + BAND_H, min(maxY, SCREEN_H));
         for (int y = yStart; y < yEnd; y++) {
-            uint8_t t = (uint8_t)((y * 255) / max(1, maxY - 1));
-            c.drawFastHLine(0, y, SCREEN_W, lerp565(topCol, botCol, t));
+            c.s.drawFastHLine(0, y - c.oy, SCREEN_W, _gradLut[y]);
         }
     }
 
@@ -919,29 +966,49 @@ private:
             textStartX = 40;
         }
 
-        // Clean 2-line word wrap
-        String full(rt.bubbleText);
+        // Zero-heap 2-line word wrap on stack buffers
+        const char* src = rt.bubbleText;
+        int len = (int)strlen(src);
         int maxChars = (textStartX > 30) ? 23 : 27;
-        String line1 = full;
-        String line2 = "";
-        if ((int)full.length() > maxChars) {
-            int split = full.lastIndexOf(' ', maxChars);
+        char line1[32] = "";
+        char line2[32] = "";
+
+        if (len <= maxChars) {
+            memcpy(line1, src, len);
+            line1[len] = '\0';
+        } else {
+            int split = -1;
+            for (int i = maxChars; i > 0; i--) {
+                if (src[i] == ' ') {
+                    split = i;
+                    break;
+                }
+            }
             if (split <= 0) split = maxChars;
-            line1 = full.substring(0, split);
-            line2 = full.substring(split);
-            line2.trim();
-            if ((int)line2.length() > maxChars) {
-                line2 = line2.substring(0, maxChars - 2) + "..";
+            memcpy(line1, src, split);
+            line1[split] = '\0';
+
+            const char* rest = src + split;
+            while (*rest == ' ') rest++;
+            int restLen = (int)strlen(rest);
+            if (restLen <= maxChars) {
+                memcpy(line2, rest, restLen);
+                line2[restLen] = '\0';
+            } else {
+                memcpy(line2, rest, maxChars - 2);
+                line2[maxChars - 2] = '.';
+                line2[maxChars - 1] = '.';
+                line2[maxChars] = '\0';
             }
         }
 
         c.s.setTextDatum(ML_DATUM);
         c.s.setTextColor(txtCol);
-        if (line2.length() == 0) {
-            c.drawString(line1.c_str(), textStartX, 32, 2);
+        if (line2[0] == '\0') {
+            c.drawString(line1, textStartX, 32, 2);
         } else {
-            c.drawString(line1.c_str(), textStartX, 23, 2);
-            c.drawString(line2.c_str(), textStartX, 41, 2);
+            c.drawString(line1, textStartX, 23, 2);
+            c.drawString(line2, textStartX, 41, 2);
         }
     }
 
@@ -1266,21 +1333,30 @@ private:
             c.drawLine(32, 145, 37, 147, pal.clockAccent);
             c.drawLine(32, 146, 37, 148, pal.clockAccent);
 
-            String np(rt.mediaTitle);
+            char np[120];
             if (rt.mediaArtist[0] != '\0') {
-                np += " - ";
-                np += rt.mediaArtist;
+                snprintf(np, sizeof(np), "%s - %s", rt.mediaTitle, rt.mediaArtist);
+            } else {
+                snprintf(np, sizeof(np), "%s", rt.mediaTitle);
             }
-            // Gentle marquee scroll if longer than 22 chars
-            String shown = np;
-            if ((int)np.length() > 22) {
-                String padded = np + "   *   " + np;
-                int shift = (int)((now / 260UL) % (np.length() + 7));
-                shown = padded.substring(shift, shift + 22);
+            // Zero-heap marquee scroll if longer than 22 chars
+            int npLen = (int)strlen(np);
+            char shown[24];
+            if (npLen <= 22) {
+                memcpy(shown, np, npLen + 1);
+            } else {
+                static const char kSep[8] = "   *   "; // 7 chars
+                int cycle = npLen + 7;
+                int shift = (int)((now / 260UL) % (unsigned long)cycle);
+                for (int i = 0; i < 22; i++) {
+                    int idx = (shift + i) % cycle;
+                    shown[i] = (idx < npLen) ? np[idx] : kSep[idx - npLen];
+                }
+                shown[22] = '\0';
             }
             c.s.setTextDatum(ML_DATUM);
             c.s.setTextColor(pal.clockText);
-            c.drawString(shown.c_str(), 42, 151, 2);
+            c.drawString(shown, 42, 151, 2);
         } else {
             c.fillRoundRect(46, 138, 148, 26, 13, pillCol);
             if (rt.weatherValid) {
@@ -1330,4 +1406,8 @@ private:
     TFT_eSPI* _tft;
     TFT_eSprite _strip;
     HeartParticle _hearts[MAX_HEARTS];
+    uint16_t _gradLut[SCREEN_H] = {};
+    uint16_t _lastGradTop = 0;
+    uint16_t _lastGradBot = 0;
+    int _lastGradMaxY = -1;
 };

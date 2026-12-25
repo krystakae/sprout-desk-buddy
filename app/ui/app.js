@@ -225,9 +225,9 @@ let state = {
   },
   forecast: [],
   now_playing: { playing: false, title: "", artist: "" },
-  release: { current_version: "1.0.1", latest_version: "1.0.1", update_available: false },
+  release: { current_version: "1.0.2", latest_version: "1.0.2", update_available: false },
   usb_ports: [],
-  app_version: "1.0.1",
+  app_version: "1.0.2",
   ota_bin_exists: true,
   start_with_windows: false,
 };
@@ -309,6 +309,24 @@ function applyState(next) {
 
 window.onSproutState = applyState;
 
+let _lastRemindersSig = "";
+let _lastForecastSig = "";
+let _lastPortsSig = "";
+let _gradCacheKey = "";
+let _gradCacheObj = null;
+let previewPaused = false;
+let rafRunning = false;
+
+function setPreviewPaused(paused) {
+  previewPaused = Boolean(paused) || document.hidden;
+  if (!previewPaused && !rafRunning) {
+    lastHeartUpdateMs = 0;
+    rafRunning = true;
+    requestAnimationFrame(drawPreviewLoop);
+  }
+}
+window.setPreviewPaused = setPreviewPaused;
+
 function renderControls() {
   const { connection: c, device: d, settings: s } = state;
 
@@ -377,42 +395,50 @@ function renderControls() {
     document.getElementById("npArtist").textContent = "Play music in Spotify, YouTube, or any Windows app";
   }
 
-  // Scheduled Daily Reminders list
+  // Scheduled Daily Reminders list (memoized to avoid 2s DOM thrashing)
   const remList = document.getElementById("reminderList");
   const rems = s.reminders || [];
-  if (rems.length === 0) {
-    remList.innerHTML = `<div class="helper" style="margin:6px 0 0;">No daily reminders yet. Add one above!</div>`;
-  } else {
-    remList.innerHTML = rems.map((r) => `
-      <div class="reminder-item">
-        <div class="reminder-left">
-          <input type="checkbox" class="rem-chk" data-id="${r.id}" ${r.enabled ? "checked" : ""} />
-          <span class="reminder-time">${r.time}</span>
-          <span class="reminder-text">${escapeHtml(r.text)}</span>
+  const remSig = JSON.stringify(rems);
+  if (remSig !== _lastRemindersSig) {
+    _lastRemindersSig = remSig;
+    if (rems.length === 0) {
+      remList.innerHTML = `<div class="helper" style="margin:6px 0 0;">No daily reminders yet. Add one above!</div>`;
+    } else {
+      remList.innerHTML = rems.map((r) => `
+        <div class="reminder-item">
+          <div class="reminder-left">
+            <input type="checkbox" class="rem-chk" data-id="${escapeHtml(r.id)}" ${r.enabled ? "checked" : ""} />
+            <span class="reminder-time">${escapeHtml(r.time)}</span>
+            <span class="reminder-text">${escapeHtml(r.text)}</span>
+          </div>
+          <button class="reminder-del" data-id="${escapeHtml(r.id)}" title="Delete reminder">✕</button>
         </div>
-        <button class="reminder-del" data-id="${r.id}" title="Delete reminder">✕</button>
-      </div>
-    `).join("");
-    remList.querySelectorAll(".rem-chk").forEach((el) => {
-      el.addEventListener("change", () => apiCall("toggle_reminder", el.dataset.id, el.checked));
-    });
-    remList.querySelectorAll(".reminder-del").forEach((el) => {
-      el.addEventListener("click", () => apiCall("delete_reminder", el.dataset.id));
-    });
+      `).join("");
+      remList.querySelectorAll(".rem-chk").forEach((el) => {
+        el.addEventListener("change", () => apiCall("toggle_reminder", el.dataset.id, el.checked));
+      });
+      remList.querySelectorAll(".reminder-del").forEach((el) => {
+        el.addEventListener("click", () => apiCall("delete_reminder", el.dataset.id));
+      });
+    }
   }
 
-  // 3-Day Forecast strip
+  // 3-Day Forecast strip (memoized)
   const fcEl = document.getElementById("forecastStrip");
   const fc = state.forecast || [];
-  if (fc.length === 0) {
-    fcEl.innerHTML = "";
-  } else {
-    fcEl.innerHTML = fc.map((day) => {
-      const hi = d.use_celsius ? Math.round(day.high_c) : Math.round((day.high_c * 9) / 5 + 32);
-      const lo = d.use_celsius ? Math.round(day.low_c) : Math.round((day.low_c * 9) / 5 + 32);
-      const u = d.use_celsius ? "°C" : "°F";
-      return `<div class="forecast-day"><div>${day.day}</div><div class="fc-icon">${day.icon}</div><div class="fc-temps">${hi}${u} / ${lo}${u}</div></div>`;
-    }).join("");
+  const fcSig = JSON.stringify([Boolean(d.use_celsius), fc]);
+  if (fcSig !== _lastForecastSig) {
+    _lastForecastSig = fcSig;
+    if (fc.length === 0) {
+      fcEl.innerHTML = "";
+    } else {
+      fcEl.innerHTML = fc.map((day) => {
+        const hi = d.use_celsius ? Math.round(day.high_c) : Math.round((day.high_c * 9) / 5 + 32);
+        const lo = d.use_celsius ? Math.round(day.low_c) : Math.round((day.low_c * 9) / 5 + 32);
+        const u = d.use_celsius ? "°C" : "°F";
+        return `<div class="forecast-day"><div>${escapeHtml(day.day)}</div><div class="fc-icon">${escapeHtml(day.icon)}</div><div class="fc-temps">${hi}${u} / ${lo}${u}</div></div>`;
+      }).join("");
+    }
   }
 
   // Sliders (only update if not actively dragging)
@@ -463,7 +489,15 @@ function renderControls() {
   }
 
   const wifiBadge = document.getElementById("wifiIpBadge");
-  wifiBadge.textContent = d.wifi && d.ip ? `${d.ip} · sprout.local` : "USB Only";
+  if (d.wifi && d.ip) {
+    wifiBadge.textContent = `${d.ip} · sprout.local`;
+    wifiBadge.title = (typeof d.wifi_rssi === "number" && d.wifi_rssi !== 0)
+      ? `Signal: ${d.wifi_rssi} dBm | Uptime: ${d.uptime_sec || 0}s`
+      : "Connected over Wi-Fi";
+  } else {
+    wifiBadge.textContent = "USB Only";
+    wifiBadge.title = "";
+  }
   const ssidEl = document.getElementById("inpSsid");
   if (document.activeElement !== ssidEl && !ssidEl.value && d.ssid) {
     ssidEl.value = d.ssid;
@@ -480,7 +514,7 @@ function renderControls() {
   document.getElementById("chkWinNotify").checked = s.win_notifications !== false;
   document.getElementById("chkMinTray").checked = s.minimize_to_tray !== false;
   document.getElementById("chkAutoStart").checked = Boolean(state.start_with_windows);
-  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.0.0"}`;
+  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.0.2"}`;
 
   // GitHub Update Banner
   const rel = state.release || {};
@@ -492,19 +526,23 @@ function renderControls() {
     banner.classList.add("hidden");
   }
 
-  // First-Time USB Flasher COM port list
+  // First-Time USB Flasher COM port list (memoized)
   const portSel = document.getElementById("selUsbPort");
   if (document.activeElement !== portSel) {
-    const prev = portSel.value;
     const ports = state.usb_ports || [];
-    if (ports.length === 0) {
-      portSel.innerHTML = `<option value="">No USB COM ports detected</option>`;
-    } else {
-      portSel.innerHTML = ports.map((p) =>
-        `<option value="${p.port}">${p.port} - ${p.description}${p.recommended ? " ★" : ""}</option>`
-      ).join("");
-      if (prev && ports.some((p) => p.port === prev)) {
-        portSel.value = prev;
+    const portsSig = JSON.stringify(ports);
+    if (portsSig !== _lastPortsSig) {
+      _lastPortsSig = portsSig;
+      const prev = portSel.value;
+      if (ports.length === 0) {
+        portSel.innerHTML = `<option value="">No USB COM ports detected</option>`;
+      } else {
+        portSel.innerHTML = ports.map((p) =>
+          `<option value="${escapeHtml(p.port)}">${escapeHtml(p.port)} - ${escapeHtml(p.description)}${p.recommended ? " ★" : ""}</option>`
+        ).join("");
+        if (prev && ports.some((p) => p.port === prev)) {
+          portSel.value = prev;
+        }
       }
     }
   }
@@ -763,10 +801,15 @@ function computeAnim(d, nowMs, nowDate) {
 }
 
 function drawGradientBg(topCol, botCol, maxY) {
-  const g = ctx.createLinearGradient(0, 0, 0, maxY);
-  g.addColorStop(0, rgbCss(topCol));
-  g.addColorStop(1, rgbCss(botCol));
-  ctx.fillStyle = g;
+  const key = `${topCol[0]},${topCol[1]},${topCol[2]}|${botCol[0]},${botCol[1]},${botCol[2]}|${maxY}`;
+  if (key !== _gradCacheKey) {
+    _gradCacheKey = key;
+    const g = ctx.createLinearGradient(0, 0, 0, maxY);
+    g.addColorStop(0, rgbCss(topCol));
+    g.addColorStop(1, rgbCss(botCol));
+    _gradCacheObj = g;
+  }
+  ctx.fillStyle = _gradCacheObj;
   ctx.fillRect(0, 0, SCREEN_W, maxY);
 }
 
@@ -1731,6 +1774,11 @@ function drawClockScene(d, pal, anim, nowMs, nowDate) {
 }
 
 function drawPreviewLoop(nowMs) {
+  if (previewPaused || document.hidden) {
+    rafRunning = false;
+    return;
+  }
+  rafRunning = true;
   const dt = lastHeartUpdateMs ? Math.min(100, nowMs - lastHeartUpdateMs) : 16;
   lastHeartUpdateMs = nowMs;
   const step = dt / 55.0; // Match ESP32 18 FPS (~55ms/frame) particle speed
@@ -1760,8 +1808,20 @@ function drawPreviewLoop(nowMs) {
 /* ========================================================
    Event Wiring (Connect UI controls to Python pywebview API)
    ======================================================== */
+const _OFFLINE_SAFE_METHODS = new Set([
+  "get_state", "reconnect", "set_ui_theme", "set_minimize_to_tray",
+  "set_windows_notifications", "set_now_playing_enabled", "set_start_with_windows",
+  "set_manual_ip", "check_updates", "install_app_update", "refresh_usb_ports",
+  "flash_cube_first_time", "ota_update_firmware", "lookup_and_set_location",
+  "refresh_weather", "add_reminder", "toggle_reminder", "delete_reminder",
+  "save_nudge_settings",
+]);
+
 async function apiCall(method, ...args) {
   if (!window.pywebview || !window.pywebview.api) return null;
+  if (!state.connection.connected && !_OFFLINE_SAFE_METHODS.has(method)) {
+    showToast("Sprout is not connected yet");
+  }
   const res = await window.pywebview.api[method](...args);
   if (res && (res.connection || res.device || res.settings)) {
     applyState(res);
@@ -2078,7 +2138,18 @@ function wireEvents() {
 
 window.addEventListener("DOMContentLoaded", () => {
   wireEvents();
-  requestAnimationFrame(drawPreviewLoop);
+  document.addEventListener("visibilitychange", () => setPreviewPaused(document.hidden));
+  setPreviewPaused(document.hidden);
+  setInterval(() => {
+    const d = state.device;
+    if (d && d.timer_running && !d.timer_paused && Number(d.timer_rem) > 0) {
+      d.timer_rem = Math.max(0, Number(d.timer_rem) - 1);
+      const rm = Math.floor(d.timer_rem / 60);
+      const rs = d.timer_rem % 60;
+      const el = document.getElementById("timerClock");
+      if (el) el.textContent = `${String(rm).padStart(2, "0")}:${String(rs).padStart(2, "0")}`;
+    }
+  }, 1000);
 });
 
 window.addEventListener("pywebviewready", async () => {

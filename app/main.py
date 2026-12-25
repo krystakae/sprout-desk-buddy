@@ -44,40 +44,45 @@ def create_sprout_tray_icon() -> Image.Image:
     return img
 
 
-def _acquire_single_instance_mutex() -> int | None:
-    """Ensure only one Sprout tray instance runs on Windows; focus existing window if already open."""
+_SINGLE_INSTANCE_MUTEX = "Local\\SproutDeskBuddySingleInstance"
+_SHOW_WINDOW_EVENT = "Local\\SproutDeskBuddyShowEvent"
+
+
+def _acquire_single_instance_handles() -> tuple[int, int] | None:
+    """Ensure only one Sprout tray instance runs on Windows; signal existing instance to restore."""
     if sys.platform != "win32":
-        return 1
+        return (1, 1)
     try:
         kernel32 = ctypes.windll.kernel32
-        user32 = ctypes.windll.user32
-        handle = kernel32.CreateMutexW(None, False, "Local\\SproutDeskBuddySingleInstance")
-        if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-            hwnd = user32.FindWindowW(None, "Sprout: Cozy Desk Buddy")
-            if hwnd:
-                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                user32.ShowWindow(hwnd, 5)  # SW_SHOW
-                user32.SetForegroundWindow(hwnd)
+        handle = kernel32.CreateMutexW(None, False, _SINGLE_INSTANCE_MUTEX)
+        already_running = (kernel32.GetLastError() == 183)  # ERROR_ALREADY_EXISTS
+        ev_handle = kernel32.CreateEventW(None, False, False, _SHOW_WINDOW_EVENT)
+        if already_running:
+            if ev_handle:
+                kernel32.SetEvent(ev_handle)
+                kernel32.CloseHandle(ev_handle)
             if handle:
                 kernel32.CloseHandle(handle)
             return None
-        return handle
+        return (handle, ev_handle)
     except Exception:
-        return 1
+        return (1, 1)
 
 
 def main() -> None:
-    _mutex_handle = _acquire_single_instance_mutex()
-    if _mutex_handle is None:
+    _handles = _acquire_single_instance_handles()
+    if _handles is None:
         return
+    _mutex_handle, _show_event_handle = _handles
     start_minimized = "--minimized" in sys.argv
     api = SproutApi()
     window_ref: list[webview.Window] = []
+    window_visible = {"flag": not start_minimized}
     quitting = {"flag": False}
     tray_ref: list[pystray.Icon] = []
 
     def push_to_ui(state: dict[str, Any]) -> None:
-        if not window_ref:
+        if not window_ref or not window_visible["flag"]:
             return
         try:
             payload = json.dumps(state)
@@ -98,10 +103,28 @@ def main() -> None:
     def show_window(*_args: Any) -> None:
         if window_ref:
             try:
+                window_visible["flag"] = True
                 window_ref[0].show()
                 window_ref[0].restore()
+                window_ref[0].evaluate_js("window.setPreviewPaused && window.setPreviewPaused(false);")
+                push_to_ui(api.get_state())
+                if sys.platform == "win32":
+                    user32 = ctypes.windll.user32
+                    hwnd = user32.FindWindowW(None, "Sprout: Cozy Desk Buddy")
+                    if hwnd:
+                        user32.ShowWindow(hwnd, 9)
+                        user32.SetForegroundWindow(hwnd)
             except Exception:
                 pass
+
+    def _watch_show_event() -> None:
+        if sys.platform != "win32" or not _show_event_handle:
+            return
+        kernel32 = ctypes.windll.kernel32
+        while not quitting["flag"]:
+            res = kernel32.WaitForSingleObject(_show_event_handle, 500)
+            if res == 0 and not quitting["flag"]:
+                show_window()
 
     def quit_app(*_args: Any) -> None:
         quitting["flag"] = True
@@ -154,6 +177,11 @@ def main() -> None:
 
     def on_closing() -> bool:
         if not quitting["flag"] and api.minimize_to_tray:
+            window_visible["flag"] = False
+            try:
+                window.evaluate_js("window.setPreviewPaused && window.setPreviewPaused(true);")
+            except Exception:
+                pass
             window.hide()
             return False  # Keep running in system tray
         quitting["flag"] = True
@@ -168,8 +196,14 @@ def main() -> None:
     window.events.closing += on_closing
 
     def on_loaded() -> None:
+        if start_minimized:
+            try:
+                window.evaluate_js("window.setPreviewPaused && window.setPreviewPaused(true);")
+            except Exception:
+                pass
         api.start()
         threading.Thread(target=setup_tray, daemon=True).start()
+        threading.Thread(target=_watch_show_event, daemon=True).start()
 
     webview.start(func=on_loaded, gui="edgechromium", debug=False)
 

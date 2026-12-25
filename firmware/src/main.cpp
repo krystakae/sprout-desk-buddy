@@ -17,6 +17,7 @@ SproutRenderer renderer(&tft);
 SproutNet net;
 
 String serialLineBuf;
+bool serialOverflow = false;
 unsigned long lastFrameMs = 0;
 unsigned long lastScheduleCheckMs = 0;
 
@@ -130,6 +131,8 @@ String buildStatusJson() {
     doc["use_celsius"] = cfg.useCelsius;
     doc["pats"] = cfg.pats;
     doc["wifi"] = rt.wifiConnected;
+    doc["wifi_rssi"] = rt.wifiConnected ? WiFi.RSSI() : 0;
+    doc["uptime_sec"] = (uint32_t)(millis() / 1000UL);
     doc["ssid"] = cfg.wifiSsid;
     doc["ip"] = rt.ipStr;
     doc["hostname"] = DEVICE_HOSTNAME ".local";
@@ -147,11 +150,13 @@ String buildStatusJson() {
     doc["weekday"] = rt.weekday;
     doc["month"] = rt.month;
     doc["day"] = rt.day;
-    doc["bubble_active"] = (rt.bubbleText[0] != '\0' && millis() < rt.bubbleUntilMs);
+    unsigned long now = millis();
+    bool bubbleActive = (rt.bubbleText[0] != '\0') && isSpanActive(now, rt.bubbleStartMs, rt.bubbleDurMs);
+    doc["bubble_active"] = bubbleActive;
     doc["bubble_kind"] = bubbleKindToName(rt.bubbleKind);
-    doc["bubble_text"] = (millis() < rt.bubbleUntilMs) ? rt.bubbleText : "";
-    doc["happy"] = (millis() < rt.happyUntilMs);
-    doc["confetti"] = (millis() < rt.confettiUntilMs);
+    doc["bubble_text"] = bubbleActive ? rt.bubbleText : "";
+    doc["happy"] = isSpanActive(now, rt.happyStartMs, rt.happyDurMs);
+    doc["confetti"] = isSpanActive(now, rt.confettiStartMs, rt.confettiDurMs);
     doc["timer_running"] = rt.timerRunning;
     doc["timer_paused"] = rt.timerPaused;
     doc["timer_rem"] = rt.timerRemSec;
@@ -162,6 +167,7 @@ String buildStatusJson() {
     doc["media_artist"] = rt.mediaArtist;
     doc["event_seq"] = rt.eventSeq;
     doc["last_event"] = rt.lastEvent;
+    doc["frame_us"] = rt.lastFrameUs;
     doc["free_heap"] = ESP.getFreeHeap();
 
     String out;
@@ -171,7 +177,8 @@ String buildStatusJson() {
 
 void triggerPetReaction(bool fromTouch) {
     unsigned long now = millis();
-    rt.happyUntilMs = now + 3200UL;
+    rt.happyStartMs = now;
+    rt.happyDurMs = 3200UL;
     rt.lastPetMs = now;
     cfg.pats++;
     if (cfg.pats % 5 == 0) {
@@ -180,9 +187,11 @@ void triggerPetReaction(bool fromTouch) {
         prefs.end();
     }
 
+    bool visuallySleeping = (rt.moodOverride == MoodOverride::Sleepy) ||
+                            (rt.moodOverride == MoodOverride::Auto && rt.sleeping);
     if (cfg.mode == ScreenMode::Clock) {
-        renderer.triggerHearts(120, 188, rt.sleeping ? 2 : 5);
-    } else if (rt.sleeping) {
+        renderer.triggerHearts(120, 188, visuallySleeping ? 2 : 5);
+    } else if (visuallySleeping) {
         // Gentle sleepy heart above log home doorway!
         renderer.triggerHearts(178, 152, 2);
     } else {
@@ -287,7 +296,8 @@ String handleCommandJson(const String& raw, const char* transportName) {
     if (strcmp(cmd, "set_mood") == 0) {
         rt.moodOverride = moodFromName(doc["mood"] | "auto");
         if (rt.moodOverride == MoodOverride::Happy) {
-            rt.happyUntilMs = millis() + 4000UL;
+            rt.happyStartMs = millis();
+            rt.happyDurMs = 4000UL;
             renderer.triggerHearts(cfg.mode == ScreenMode::Clock ? 120 : 78, 140, 4);
         }
         return buildStatusJson();
@@ -409,7 +419,12 @@ String handleCommandJson(const String& raw, const char* transportName) {
         else if (strcasecmp(kind, "stretch") == 0) rt.bubbleKind = BubbleKind::Stretch;
         else if (strcasecmp(kind, "love") == 0) rt.bubbleKind = BubbleKind::Love;
         else rt.bubbleKind = BubbleKind::Note;
-        rt.bubbleUntilMs = (secs > 0 && strlen(txt) > 0) ? (millis() + (unsigned long)secs * 1000UL) : 0;
+        if (secs > 0 && strlen(txt) > 0) {
+            rt.bubbleStartMs = millis();
+            rt.bubbleDurMs = (unsigned long)secs * 1000UL;
+        } else {
+            rt.bubbleDurMs = 0;
+        }
         return buildStatusJson();
     }
 
@@ -430,14 +445,24 @@ String handleCommandJson(const String& raw, const char* transportName) {
     }
 
     if (strcmp(cmd, "set_weather") == 0) {
+        bool locChanged = false;
         if (doc["city"].is<const char*>()) {
-            strncpy(cfg.city, doc["city"].as<const char*>(), sizeof(cfg.city) - 1);
-            cfg.city[sizeof(cfg.city) - 1] = '\0';
+            const char* newCity = doc["city"].as<const char*>();
+            if (strncmp(cfg.city, newCity, sizeof(cfg.city) - 1) != 0) {
+                strncpy(cfg.city, newCity, sizeof(cfg.city) - 1);
+                cfg.city[sizeof(cfg.city) - 1] = '\0';
+                locChanged = true;
+            }
         }
         if (doc["lat"].is<float>() && doc["lon"].is<float>()) {
-            cfg.lat = doc["lat"].as<float>();
-            cfg.lon = doc["lon"].as<float>();
-            cfg.hasLocation = true;
+            float newLat = doc["lat"].as<float>();
+            float newLon = doc["lon"].as<float>();
+            if (!cfg.hasLocation || fabsf(cfg.lat - newLat) > 0.0005f || fabsf(cfg.lon - newLon) > 0.0005f) {
+                cfg.lat = newLat;
+                cfg.lon = newLon;
+                cfg.hasLocation = true;
+                locChanged = true;
+            }
         }
         if (doc["temp_c"].is<float>() && doc["weather_code"].is<int>()) {
             rt.tempC = doc["temp_c"].as<float>();
@@ -456,7 +481,9 @@ String handleCommandJson(const String& raw, const char* transportName) {
             strncpy(rt.alertTitle, doc["alert_title"].as<const char*>(), sizeof(rt.alertTitle) - 1);
             rt.alertTitle[sizeof(rt.alertTitle) - 1] = '\0';
         }
-        saveConfig();
+        if (locChanged) {
+            saveConfig();
+        }
         return buildStatusJson();
     }
 
@@ -488,18 +515,27 @@ String handleCommandJson(const String& raw, const char* transportName) {
 }
 
 void processSerial() {
-    while (Serial.available() > 0) {
+    int budget = 256;
+    while (Serial.available() > 0 && budget-- > 0) {
         char ch = (char)Serial.read();
         if (ch == '\r') continue;
         if (ch == '\n') {
-            serialLineBuf.trim();
-            if (serialLineBuf.length() > 0) {
-                String reply = handleCommandJson(serialLineBuf, "usb");
-                Serial.println(reply);
+            if (!serialOverflow) {
+                serialLineBuf.trim();
+                if (serialLineBuf.length() > 0) {
+                    String reply = handleCommandJson(serialLineBuf, "usb");
+                    Serial.println(reply);
+                }
             }
             serialLineBuf = "";
-        } else if (serialLineBuf.length() < 512) {
-            serialLineBuf += ch;
+            serialOverflow = false;
+        } else if (!serialOverflow) {
+            if (serialLineBuf.length() < 512) {
+                serialLineBuf += ch;
+            } else {
+                serialOverflow = true;
+                serialLineBuf = "";
+            }
         }
     }
 }
@@ -525,6 +561,7 @@ void handleTouch() {
 
 void setup() {
     Serial.begin(115200);
+    serialLineBuf.reserve(256);
     delay(120);
 
     // 1. Power on the NM-TV-1.54 LCD power rail (active LOW)
@@ -580,18 +617,26 @@ void updateFocusTimer() {
             rt.timerRemSec = 0;
             rt.timerRunning = false;
             rt.timerPaused = false;
-            rt.happyUntilMs = now + 7000UL;
-            rt.confettiUntilMs = now + 7000UL;
+            rt.happyStartMs = now;
+            rt.happyDurMs = 7000UL;
+            rt.confettiStartMs = now;
+            rt.confettiDurMs = 7000UL;
             renderer.triggerHearts(78, 128, 7);
             strncpy(rt.bubbleText, "Focus complete! Great job!", sizeof(rt.bubbleText) - 1);
             rt.bubbleText[sizeof(rt.bubbleText) - 1] = '\0';
             rt.bubbleKind = BubbleKind::Love;
-            rt.bubbleUntilMs = now + 9000UL;
+            rt.bubbleStartMs = now;
+            rt.bubbleDurMs = 9000UL;
             recordEvent("timer_done");
         } else {
             rt.timerRemSec -= elapsed;
         }
     }
+}
+
+void midFrameService() {
+    handleTouch();
+    net.pumpClient();
 }
 
 void loop() {
@@ -604,6 +649,6 @@ void loop() {
     unsigned long now = millis();
     if (now - lastFrameMs >= 55) { // ~18 FPS buttery cottagecore animation
         lastFrameMs = now;
-        renderer.renderFrame(cfg, rt);
+        renderer.renderFrame(cfg, rt, midFrameService);
     }
 }

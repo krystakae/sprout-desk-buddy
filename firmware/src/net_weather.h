@@ -23,6 +23,7 @@ public:
         _statusProvider = statusProvider;
 
         WiFi.mode(WIFI_STA);
+        WiFi.setSleep(false);
         WiFi.setHostname(DEVICE_HOSTNAME);
         WiFi.setAutoReconnect(true);
 
@@ -37,10 +38,9 @@ public:
         WiFi.disconnect(true, true);
         delay(80);
         WiFi.mode(WIFI_STA);
+        WiFi.setSleep(false);
         WiFi.setHostname(DEVICE_HOSTNAME);
         WiFi.begin(ssid, pass ? pass : "");
-        _connecting = true;
-        _connectStartMs = millis();
 
         if (!blocking) return false;
 
@@ -66,9 +66,9 @@ public:
             if (_serverStarted) {
                 _server.handleClient();
             }
-            // Periodic Open-Meteo weather refresh every 15 minutes
+            // Periodic Open-Meteo fallback refresh every 20 minutes (delayed 15s after boot so PC push goes first)
             unsigned long now = millis();
-            if (_cfg->hasLocation && (_rt->lastWeatherFetchMs == 0 || now - _rt->lastWeatherFetchMs > 900000UL)) {
+            if (_cfg->hasLocation && now > 15000UL && (_rt->lastWeatherFetchMs == 0 || now - _rt->lastWeatherFetchMs > 1200000UL)) {
                 fetchOpenMeteo();
             }
         } else {
@@ -76,14 +76,22 @@ public:
                 _rt->wifiConnected = false;
                 _rt->ipStr[0] = '\0';
             }
-            // Retry Wi-Fi occasionally if configured
-            if (strlen(_cfg->wifiSsid) > 0 && (millis() - _lastRetryMs > 30000UL)) {
+            // Retry Wi-Fi cleanly if disconnected without interrupting an active WPA2 handshake
+            if (strlen(_cfg->wifiSsid) > 0 &&
+                (st == WL_DISCONNECTED || st == WL_NO_SSID_AVAIL || st == WL_CONNECT_FAILED) &&
+                (millis() - _lastRetryMs > 30000UL)) {
                 _lastRetryMs = millis();
-                WiFi.begin(_cfg->wifiSsid, _cfg->wifiPass);
+                WiFi.reconnect();
             }
         }
 
         updateLocalClock();
+    }
+
+    inline void pumpClient() {
+        if (_serverStarted && _rt && _rt->wifiConnected) {
+            _server.handleClient();
+        }
     }
 
     void syncTimeFromEpoch(int64_t epochSec, int32_t tzOffsetSec) {
@@ -106,7 +114,7 @@ public:
                  _cfg->lat, _cfg->lon);
 
         HTTPClient http;
-        http.setTimeout(5000);
+        http.setTimeout(2500);
         http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
         if (!http.begin(url)) {
             return false;
@@ -144,16 +152,19 @@ public:
 
 private:
     void onWifiConnected() {
+        WiFi.setSleep(false);
         _rt->wifiConnected = true;
         String ip = WiFi.localIP().toString();
         strncpy(_rt->ipStr, ip.c_str(), sizeof(_rt->ipStr) - 1);
         _rt->ipStr[sizeof(_rt->ipStr) - 1] = '\0';
 
-        if (!_mdnsStarted) {
-            if (MDNS.begin(DEVICE_HOSTNAME)) {
-                MDNS.addService("http", "tcp", 80);
-                _mdnsStarted = true;
-            }
+        if (_mdnsStarted) {
+            MDNS.end();
+            _mdnsStarted = false;
+        }
+        if (MDNS.begin(DEVICE_HOSTNAME)) {
+            MDNS.addService("http", "tcp", 80);
+            _mdnsStarted = true;
         }
 
         // Sync NTP time with stored timezone offset
@@ -274,10 +285,8 @@ private:
     CommandHandler _cmdHandler;
     StatusProvider _statusProvider;
     WebServer _server{80};
-    bool _connecting = false;
     bool _mdnsStarted = false;
     bool _serverStarted = false;
-    unsigned long _connectStartMs = 0;
     unsigned long _lastRetryMs = 0;
     unsigned long _lastClockCheckMs = 0;
 };

@@ -25,12 +25,24 @@ $cTxt = Get-Content $cfgPath -Raw
 $cTxt = $cTxt -replace '#define FW_VERSION "[^"]+"', "#define FW_VERSION `"$cleanVer`""
 Set-Content $cfgPath $cTxt -NoNewline
 
+$htmlPath = Join-Path $projDir "app\ui\index.html"
+$hTxt = Get-Content $htmlPath -Raw
+$hTxt = $hTxt -replace 'id="appVersionPill" class="pill-stat">v[^<]+<', "id=`"appVersionPill`" class=`"pill-stat`">v$cleanVer<"
+Set-Content $htmlPath $hTxt -NoNewline
+
+$jsPath = Join-Path $projDir "app\ui\app.js"
+$jTxt = Get-Content $jsPath -Raw
+$jTxt = $jTxt -replace 'app_version: "[^"]+"', "app_version: `"$cleanVer`""
+$jTxt = $jTxt -replace 'current_version: "[^"]+", latest_version: "[^"]+"', "current_version: `"$cleanVer`", latest_version: `"$cleanVer`""
+$jTxt = $jTxt -replace 'state\.app_version \|\| "[^"]+"', "state.app_version || `"$cleanVer`""
+Set-Content $jsPath $jTxt -NoNewline
+
 # Build release artifacts (and install locally if requested)
 & (Join-Path $PSScriptRoot "build_release.ps1") -Install:$InstallLocally
 
 # Commit, tag, push & create GitHub Release
 Set-Location $projDir
-git add app/updater.py firmware/src/config.h
+git add app/updater.py firmware/src/config.h app/ui/index.html app/ui/app.js
 git diff --cached --quiet; if ($LASTEXITCODE -ne 0) {
     git commit -m "Release $tag"
 }

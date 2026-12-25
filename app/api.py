@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 import shutil
 import sys
@@ -34,8 +36,24 @@ APP_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = APP_DIR.parent
 APPDATA_DIR = Path(os.environ.get("APPDATA") or str(Path.home())) / "SproutDeskBuddy"
 APPDATA_DIR.mkdir(parents=True, exist_ok=True)
+LOG_PATH = APPDATA_DIR / "sprout.log"
 SETTINGS_PATH = APPDATA_DIR / "user_settings.json"
 LEGACY_SETTINGS_PATH = APP_DIR / "user_settings.json"
+
+
+def _configure_logging() -> logging.Logger:
+    root = logging.getLogger("sprout")
+    if not any(isinstance(h, RotatingFileHandler) for h in root.handlers):
+        root.setLevel(logging.INFO)
+        handler = RotatingFileHandler(
+            LOG_PATH, maxBytes=262144, backupCount=2, encoding="utf-8"
+        )
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        root.addHandler(handler)
+    return logging.getLogger("sprout.api")
+
+
+log = _configure_logging()
 if not SETTINGS_PATH.exists() and LEGACY_SETTINGS_PATH.exists():
     try:
         shutil.copy2(LEGACY_SETTINGS_PATH, SETTINGS_PATH)
@@ -53,6 +71,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "win_notifications": True,
     "now_playing_enabled": True,
     "manual_ip": "",
+    "last_wifi_ip": "",
     "city": "",
     "lat": None,
     "lon": None,
@@ -73,6 +92,9 @@ def _sanitize_ascii(text: str, max_len: int) -> str:
          .replace("\u201d", '"')
          .replace("\u2014", "-")
          .replace("\u2013", "-")
+         .replace("\u2665", "<3")
+         .replace("\u2764", "<3")
+         .replace("\U0001f496", "<3")
     )
     s = unicodedata.normalize("NFKD", s)
     cleaned = "".join(
@@ -132,13 +154,21 @@ class SproutApi:
         self.transport = SproutTransport()
         self._on_push_state = on_push_state
         self._on_notify = on_notify
+        self._settings_lock = threading.RLock()
         self._settings = self._load_settings()
         self.transport.set_manual_ip(self._settings.get("manual_ip", ""))
+        self.transport.set_last_wifi_ip(self._settings.get("last_wifi_ip", ""))
+        self.transport.set_on_wifi_ip(self._on_wifi_ip_learned)
         self.transport.set_event_callback(self._on_device_event)
 
         self._stop_event = threading.Event()
         self._ota_pause = threading.Event()
+        self._weather_busy = threading.Event()
         self._bg_thread: threading.Thread | None = None
+        self._cached_usb_ports: list[dict[str, Any]] = list_serial_ports()
+        self._last_usb_list_ts: float = time.monotonic()
+        self._cached_startup_enabled: bool = self._is_startup_enabled()
+        log.info("SproutApi initialized (v%s)", APP_VERSION)
         self._last_time_sync: float = 0.0
         self._last_weather_push: float = 0.0
         self._last_media_poll: float = 0.0
@@ -214,14 +244,38 @@ class SproutApi:
         return data
 
     def _save_settings(self) -> None:
-        try:
-            SETTINGS_PATH.write_text(json.dumps(self._settings, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+        with self._settings_lock:
+            try:
+                tmp_path = SETTINGS_PATH.with_suffix(".tmp")
+                tmp_path.write_text(json.dumps(self._settings, indent=2), encoding="utf-8")
+                os.replace(tmp_path, SETTINGS_PATH)
+            except Exception as exc:
+                log.warning("Failed to save settings atomically: %s", exc)
 
     @property
     def minimize_to_tray(self) -> bool:
         return bool(self._settings.get("minimize_to_tray", True))
+
+    def _on_wifi_ip_learned(self, ip: str) -> None:
+        if ip and self._settings.get("last_wifi_ip") != ip:
+            self._settings["last_wifi_ip"] = ip
+            self._save_settings()
+            log.info("Saved last working Wi-Fi IP: %s", ip)
+
+    def _weather_worker(self) -> None:
+        try:
+            res = self._fetch_and_push_weather()
+            if res is not None:
+                self._last_weather_push = time.monotonic()
+                self._emit_snapshot()
+            else:
+                # Retry in ~60 seconds instead of waiting full 5 minutes
+                self._last_weather_push = time.monotonic() - 240.0
+        except Exception as exc:
+            log.warning("Weather worker error: %s", exc)
+            self._last_weather_push = time.monotonic() - 240.0
+        finally:
+            self._weather_busy.clear()
 
     def _on_device_event(self, ev: dict[str, Any]) -> None:
         ev_name = ev.get("event")
@@ -264,11 +318,13 @@ class SproutApi:
                     self._sync_time_to_cube()
                     self._last_time_sync = now
 
-                # Push Open-Meteo weather + 3-day forecast + NWS severe alerts every 5 minutes
+                # Push Open-Meteo weather + 3-day forecast + NWS severe alerts asynchronously every 5 minutes
                 if self._settings.get("lat") is not None and self._settings.get("lon") is not None:
                     if (not was_connected) or (now - self._last_weather_push > 300):
-                        self._fetch_and_push_weather()
-                        self._last_weather_push = now
+                        if not self._weather_busy.is_set():
+                            self._weather_busy.set()
+                            self._last_weather_push = now
+                            threading.Thread(target=self._weather_worker, daemon=True).start()
 
                 # Poll Windows Now Playing every ~3 seconds
                 if now - self._last_media_poll >= 3.0:
@@ -423,7 +479,8 @@ class SproutApi:
             payload["temp_c"] = w["temp_c"]
             payload["weather_code"] = w["weather_code"]
             payload["wind_kmh"] = w["wind_kmh"]
-        return self.transport.send_command(payload)
+        res = self.transport.send_command(payload)
+        return res if w is not None else None
 
     def _check_daily_reminders(self, is_connected: bool) -> None:
         now_dt = datetime.datetime.now()
@@ -466,21 +523,30 @@ class SproutApi:
     # --- Public methods callable from JS UI ---
 
     def get_state(self) -> dict[str, Any]:
+        now_mono = time.monotonic()
+        if now_mono - self._last_usb_list_ts >= 15.0:
+            self._cached_usb_ports = list_serial_ports()
+            self._last_usb_list_ts = now_mono
+        with self._settings_lock:
+            settings_copy = dict(self._settings)
         return {
             "app_version": APP_VERSION,
             "github_repo": GITHUB_REPO,
             "connection": self.transport.connection_info,
             "device": self.transport.last_status,
-            "settings": dict(self._settings),
+            "settings": settings_copy,
             "forecast": list(self._forecast),
             "now_playing": dict(self._current_media),
             "release": dict(self._release_info),
-            "usb_ports": list_serial_ports(),
+            "usb_ports": list(self._cached_usb_ports),
             "ota_bin_exists": FIRMWARE_BIN_PATH.exists() or bool(self._release_info.get("fw_ota_url")),
-            "start_with_windows": self._is_startup_enabled(),
+            "start_with_windows": self._cached_startup_enabled,
         }
 
     def reconnect(self) -> dict[str, Any]:
+        self.transport.clear_probed_ports()
+        self._cached_usb_ports = list_serial_ports()
+        self._last_usb_list_ts = time.monotonic()
         self.transport.ensure_connected()
         if self.transport.connection_info["connected"]:
             self._sync_time_to_cube()
@@ -670,6 +736,8 @@ class SproutApi:
         return res
 
     def refresh_usb_ports(self) -> dict[str, Any]:
+        self._cached_usb_ports = list_serial_ports()
+        self._last_usb_list_ts = time.monotonic()
         return self.get_state()
 
     def flash_cube_first_time(self, port: str, no_reset: bool = True) -> dict[str, Any]:
@@ -699,6 +767,9 @@ class SproutApi:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
         finally:
+            self.transport.clear_probed_ports()
+            self._cached_usb_ports = list_serial_ports()
+            self._last_usb_list_ts = time.monotonic()
             self.transport.start_mdns()
             self._ota_pause.clear()
 
@@ -725,6 +796,7 @@ class SproutApi:
             self.transport.last_status.get("ip")
             or self.transport.connection_info.get("wifi_host")
             or self._settings.get("manual_ip")
+            or self._settings.get("last_wifi_ip")
             or "sprout.local"
         )
         self._ota_pause.set()
@@ -742,11 +814,16 @@ class SproutApi:
             for _ in range(15):
                 time.sleep(1.0)
                 try:
-                    chk = requests.get(f"http://{host}/api/status", timeout=2.0)
+                    chk = requests.get(
+                        f"http://{host}/api/status",
+                        headers={"Connection": "close"},
+                        timeout=2.0,
+                    )
                     if chk.status_code == 200:
                         break
                 except Exception:
                     pass
+            self.transport.poll_events_and_status()
             state = self.get_state()
             state["ok"] = True
             state["ota_message"] = f"Updated Sprout wirelessly at {host}!"
@@ -817,4 +894,5 @@ class SproutApi:
                         pass
         except Exception:
             pass
+        self._cached_startup_enabled = self._is_startup_enabled()
         return self.get_state()

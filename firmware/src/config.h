@@ -13,7 +13,7 @@
 #define TOUCH_PIN 32
 #endif
 
-#define FW_VERSION "1.0.1"
+#define FW_VERSION "1.0.2"
 #define DEVICE_HOSTNAME "sprout"
 #define SCREEN_W 240
 #define SCREEN_H 240
@@ -125,10 +125,13 @@ struct SproutRuntime {
     MoodOverride moodOverride = MoodOverride::Auto;
     TimeOverride timeOverride = TimeOverride::Auto;
 
-    // Affection & Focus celebration animation state
-    unsigned long happyUntilMs = 0;
-    unsigned long confettiUntilMs = 0;
+    // Affection & Focus celebration animation state (rollover-safe start + duration)
+    unsigned long happyStartMs = 0;
+    unsigned long happyDurMs = 0;
+    unsigned long confettiStartMs = 0;
+    unsigned long confettiDurMs = 0;
     unsigned long lastPetMs = 0;
+    uint32_t lastFrameUs = 0;
 
     // Focus / Pomodoro timer state
     bool timerRunning = false;
@@ -143,10 +146,11 @@ struct SproutRuntime {
     char mediaTitle[64] = "";
     char mediaArtist[48] = "";
 
-    // Speech bubble state
+    // Speech bubble state (rollover-safe start + duration)
     char bubbleText[120] = "";
     BubbleKind bubbleKind = BubbleKind::Note;
-    unsigned long bubbleUntilMs = 0;
+    unsigned long bubbleStartMs = 0;
+    unsigned long bubbleDurMs = 0;
 
     // Live weather state
     bool weatherValid = false;
@@ -174,6 +178,10 @@ struct SproutRuntime {
     uint32_t eventSeq = 0;
     char lastEvent[24] = "boot";
 };
+
+inline bool isSpanActive(unsigned long now, unsigned long startMs, unsigned long durMs) {
+    return (durMs > 0) && ((now - startMs) < durMs);
+}
 
 inline ThemeId themeFromName(const char* s) {
     if (!s) return ThemeId::Classic;

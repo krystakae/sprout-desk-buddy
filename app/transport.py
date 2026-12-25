@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import socket
 import threading
 import time
@@ -11,6 +12,9 @@ import requests
 import serial
 import serial.tools.list_ports
 from zeroconf import ServiceBrowser, ServiceListener, Zeroconf
+
+log = logging.getLogger("sprout.transport")
+_CLOSE_HEADERS = {"Connection": "close"}
 
 
 class _MdnsListener(ServiceListener):
@@ -40,14 +44,18 @@ class SproutTransport:
         self._ser: serial.Serial | None = None
         self._usb_port: str = ""
         self._wifi_host: str = ""
+        self._last_wifi_ip: str = ""
         self._manual_ip: str = ""
         self._mdns_ip: str = ""
+        self._wifi_fail_count: int = 0
         self._transport: str = "disconnected"  # "usb" | "wifi" | "disconnected"
         self._last_status: dict[str, Any] = {}
         self._last_event_seq: int = 0
         self._seq_initialized: bool = False
         self._probed_non_sprout_ports: set[str] = set()
+        self._last_wifi_usb_scan: float = 0.0
         self._on_event: Callable[[dict[str, Any]], None] | None = None
+        self._on_wifi_ip: Callable[[str], None] | None = None
         self._zc: Zeroconf | None = None
         self._browser: ServiceBrowser | None = None
         self._http = requests.Session()
@@ -75,12 +83,26 @@ class SproutTransport:
     def set_event_callback(self, cb: Callable[[dict[str, Any]], None]) -> None:
         self._on_event = cb
 
+    def set_on_wifi_ip(self, cb: Callable[[str], None]) -> None:
+        self._on_wifi_ip = cb
+
+    def set_last_wifi_ip(self, ip: str) -> None:
+        with self._lock:
+            self._last_wifi_ip = (ip or "").strip()
+
     def set_manual_ip(self, ip: str) -> None:
         with self._lock:
             self._manual_ip = ip.strip()
 
+    def clear_probed_ports(self) -> None:
+        with self._lock:
+            self._probed_non_sprout_ports.clear()
+            self._last_wifi_usb_scan = 0.0
+
     def _set_mdns_ip(self, ip: str) -> None:
         with self._lock:
+            if ip != self._mdns_ip:
+                log.info("mDNS resolved sprout.local -> %s", ip)
             self._mdns_ip = ip
 
     @property
@@ -121,7 +143,7 @@ class SproutTransport:
                 others.append(p.device)
         return preferred + others
 
-    def _try_open_usb(self) -> bool:
+    def _try_open_usb(self, only_unprobed: bool = False) -> bool:
         # Check if already open and alive
         if self._ser is not None and self._ser.is_open:
             resp = self._send_serial_unlocked({"cmd": "ping"}, timeout=1.2)
@@ -130,7 +152,12 @@ class SproutTransport:
                 return True
             self._close_serial()
 
-        for port in self._candidate_usb_ports():
+        cand_list = self._candidate_usb_ports()
+        cand_set = set(cand_list)
+        self._probed_non_sprout_ports &= cand_set
+        ports_to_try = [p for p in cand_list if (not only_unprobed or p not in self._probed_non_sprout_ports)]
+
+        for port in ports_to_try:
             try:
                 ser = serial.Serial()
                 ser.port = port
@@ -148,15 +175,21 @@ class SproutTransport:
                 resp = self._send_serial_unlocked({"cmd": "ping"}, timeout=1.5)
                 if resp and resp.get("event") == "pong":
                     self._transport = "usb"
+                    self._probed_non_sprout_ports.discard(port)
+                    log.info("Connected over USB %s", port)
                     return True
                 self._close_serial()
-            except Exception:
+                self._probed_non_sprout_ports.add(port)
+                log.info("Port %s is not Sprout; caching to avoid re-probing", port)
+            except Exception as exc:
                 self._close_serial()
+                self._probed_non_sprout_ports.add(port)
+                log.debug("Could not probe USB port %s: %s", port, exc)
         return False
 
     def _wifi_candidates(self) -> list[str]:
         cands: list[str] = []
-        for h in [self._wifi_host, self._mdns_ip, self._manual_ip, "sprout.local"]:
+        for h in [self._wifi_host, self._mdns_ip, self._manual_ip, self._last_wifi_ip, "sprout.local"]:
             h = (h or "").strip()
             if h and h not in cands:
                 cands.append(h)
@@ -165,31 +198,55 @@ class SproutTransport:
     def _try_wifi(self) -> bool:
         for host in self._wifi_candidates():
             try:
-                r = self._http.get(f"http://{host}/api/status", timeout=1.4)
+                t0 = time.monotonic()
+                r = self._http.get(
+                    f"http://{host}/api/status",
+                    headers=_CLOSE_HEADERS,
+                    timeout=(1.5, 3.0),
+                )
+                ms = (time.monotonic() - t0) * 1000.0
                 if r.status_code == 200:
                     data = r.json()
                     if data.get("event") == "status":
-                        self._wifi_host = data.get("ip") or host
+                        ip = data.get("ip") or host
+                        self._wifi_host = ip
+                        self._last_wifi_ip = ip
+                        self._wifi_fail_count = 0
                         self._transport = "wifi"
                         self._ingest_status_unlocked(data)
+                        log.info(
+                            "Connected over Wi-Fi %s (%.0fms, rssi=%s, heap=%s, fw=%s)",
+                            ip, ms, data.get("wifi_rssi"), data.get("free_heap"), data.get("fw"),
+                        )
+                        if self._on_wifi_ip and data.get("ip"):
+                            try:
+                                self._on_wifi_ip(data["ip"])
+                            except Exception:
+                                pass
                         return True
-            except Exception:
+            except Exception as exc:
+                log.debug("Wi-Fi probe %s failed: %s: %s", host, type(exc).__name__, exc)
                 continue
         return False
 
     def ensure_connected(self) -> str:
-        """Ensure we have an active USB or Wi-Fi connection. Prefers USB if plugged in."""
+        """Ensure we have an active USB or Wi-Fi connection. Skips unrelated COM ports."""
         with self._lock:
             if self._transport == "usb":
                 if self._ser and self._ser.is_open:
                     return "usb"
                 self._transport = "disconnected"
 
-            # Always check USB first (seamless plug-in switching!)
-            if self._try_open_usb():
+            # Prefer known Wi-Fi host immediately so unrelated COM ports (e.g. COM7) never stall reconnect
+            has_known_wifi = any([self._wifi_host, self._mdns_ip, self._manual_ip, self._last_wifi_ip])
+            if has_known_wifi and self._try_wifi():
+                return "wifi"
+
+            # Probe only unprobed USB ports (seamless plug-in switching without COM7 lag)
+            if self._try_open_usb(only_unprobed=True):
                 return "usb"
 
-            if self._try_wifi():
+            if not has_known_wifi and self._try_wifi():
                 return "wifi"
 
             self._transport = "disconnected"
@@ -227,26 +284,44 @@ class SproutTransport:
                 return None
 
             if self._transport == "wifi":
-                # Also opportunistically check if a newly plugged-in USB port is Sprout
-                cand_ports = set(self._candidate_usb_ports())
-                self._probed_non_sprout_ports &= cand_ports
-                unprobed = cand_ports - self._probed_non_sprout_ports
-                if unprobed:
-                    if self._try_open_usb():
-                        st = self._send_serial_unlocked({"cmd": "get_status"}, timeout=1.4)
-                        if st and st.get("event") == "status":
-                            self._ingest_status_unlocked(st)
-                            return st
-                    else:
-                        self._probed_non_sprout_ports.update(unprobed)
+                # Opportunistically check for newly plugged-in USB cube every 10s (avoids Device Manager polling every 2s)
+                now_mono = time.monotonic()
+                if now_mono - self._last_wifi_usb_scan >= 10.0:
+                    self._last_wifi_usb_scan = now_mono
+                    cand_ports = set(self._candidate_usb_ports())
+                    self._probed_non_sprout_ports &= cand_ports
+                    unprobed = cand_ports - self._probed_non_sprout_ports
+                    if unprobed:
+                        if self._try_open_usb(only_unprobed=True):
+                            st = self._send_serial_unlocked({"cmd": "get_status"}, timeout=1.4)
+                            if st and st.get("event") == "status":
+                                self._ingest_status_unlocked(st)
+                                return st
                 try:
-                    r = self._http.get(f"http://{self._wifi_host}/api/status", timeout=2.0)
+                    t0 = time.monotonic()
+                    r = self._http.get(
+                        f"http://{self._wifi_host}/api/status",
+                        headers=_CLOSE_HEADERS,
+                        timeout=(2.0, 3.5),
+                    )
+                    ms = (time.monotonic() - t0) * 1000.0
                     if r.status_code == 200:
                         st = r.json()
+                        self._wifi_fail_count = 0
+                        if ms > 500.0:
+                            log.warning("Slow Wi-Fi poll %s: %.0fms (rssi=%s)", self._wifi_host, ms, st.get("wifi_rssi"))
                         self._ingest_status_unlocked(st)
                         return st
-                except Exception:
-                    self._transport = "disconnected"
+                    raise RuntimeError(f"HTTP {r.status_code}")
+                except Exception as exc:
+                    self._wifi_fail_count += 1
+                    log.warning(
+                        "Wi-Fi poll %s failed (%d/3): %s: %s",
+                        self._wifi_host, self._wifi_fail_count, type(exc).__name__, exc,
+                    )
+                    if self._wifi_fail_count >= 3:
+                        log.warning("Marking Wi-Fi disconnected after %d consecutive failures", self._wifi_fail_count)
+                        self._transport = "disconnected"
                 return None
 
             # Disconnected: try connecting
@@ -274,19 +349,34 @@ class SproutTransport:
                     return None
 
             if self._transport == "wifi":
-                try:
-                    r = self._http.post(
-                        f"http://{self._wifi_host}/api/cmd",
-                        json=payload,
-                        timeout=max(timeout, 2.5),
-                    )
-                    if r.status_code == 200:
-                        resp = r.json()
-                        if resp.get("event") == "status":
-                            self._ingest_status_unlocked(resp)
-                        return resp
-                except Exception:
-                    self._transport = "disconnected"
+                cmd_timeout = max(timeout, 4.0)
+                for attempt in range(2):
+                    try:
+                        r = self._http.post(
+                            f"http://{self._wifi_host}/api/cmd",
+                            json=payload,
+                            headers=_CLOSE_HEADERS,
+                            timeout=(2.0, cmd_timeout),
+                        )
+                        if r.status_code == 200:
+                            resp = r.json()
+                            self._wifi_fail_count = 0
+                            if resp.get("event") == "status":
+                                self._ingest_status_unlocked(resp)
+                            return resp
+                        raise RuntimeError(f"HTTP {r.status_code}")
+                    except Exception as exc:
+                        log.warning(
+                            "Wi-Fi cmd %s to %s failed (attempt %d/2): %s: %s",
+                            payload.get("cmd"), self._wifi_host, attempt + 1, type(exc).__name__, exc,
+                        )
+                        if attempt == 0:
+                            time.sleep(0.15)
+                            continue
+                        self._wifi_fail_count += 1
+                        if self._wifi_fail_count >= 3:
+                            log.warning("Marking Wi-Fi disconnected after command failures")
+                            self._transport = "disconnected"
             return None
 
     def _send_serial_unlocked(self, payload: dict[str, Any], timeout: float) -> dict[str, Any] | None:
@@ -321,8 +411,16 @@ class SproutTransport:
 
     def _ingest_status_unlocked(self, st: dict[str, Any]) -> None:
         self._last_status = dict(st)
-        if st.get("ip"):
-            self._wifi_host = st["ip"]
+        ip = (st.get("ip") or "").strip()
+        if ip:
+            changed = (ip != self._last_wifi_ip)
+            self._wifi_host = ip
+            self._last_wifi_ip = ip
+            if changed and self._on_wifi_ip:
+                try:
+                    self._on_wifi_ip(ip)
+                except Exception:
+                    pass
         seq = int(st.get("event_seq") or 0)
         last_ev = st.get("last_event") or ""
         if not self._seq_initialized:
