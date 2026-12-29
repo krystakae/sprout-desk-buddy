@@ -209,6 +209,50 @@ class SproutTransport:
                 entry["paired"] = bool(paired)
                 entry["last_seen"] = time.monotonic()
 
+    def update_discovered_name(self, device_id: str, name: str) -> None:
+        did = (device_id or "").strip().lower()
+        clean = (name or "").strip()
+        if not did or not clean:
+            return
+        with self._lock:
+            entry = self._discovered_wifi.get(did)
+            if entry is not None:
+                entry["name"] = clean
+                entry["last_seen"] = time.monotonic()
+
+    def refresh_neighbors_info(self) -> tuple[list[dict[str, Any]], bool]:
+        """Refresh live /api/info for cached Wi-Fi neighbors so nicknames/themes stay current."""
+        with self._lock:
+            my_id = self._paired_device_id
+            targets = [
+                (did, str(info.get("ip") or "").strip(), dict(info))
+                for did, info in self._discovered_wifi.items()
+                if (not my_id or did != my_id) and info.get("ip")
+            ]
+        changed = False
+        for did, ip, cached in targets:
+            fresh = self._fetch_public_info(ip, timeout=(0.6, 1.2))
+            if fresh and fresh.get("device_id") == did:
+                merged = dict(cached)
+                merged.update(fresh)
+                merged["last_seen"] = time.monotonic()
+                if (
+                    merged.get("name") != cached.get("name")
+                    or merged.get("theme") != cached.get("theme")
+                    or merged.get("accessory") != cached.get("accessory")
+                    or merged.get("busy") != cached.get("busy")
+                    or merged.get("visits_enabled") != cached.get("visits_enabled")
+                    or merged.get("paired") != cached.get("paired")
+                ):
+                    changed = True
+                with self._lock:
+                    if did in self._discovered_wifi:
+                        svc = self._discovered_wifi[did].get("service_name")
+                        if svc:
+                            merged["service_name"] = svc
+                    self._discovered_wifi[did] = dict(merged)
+        return (self.get_neighbors(), changed)
+
     def _on_sprout_mdns(self, info: dict[str, Any]) -> None:
         with self._lock:
             dev_id = info["device_id"]

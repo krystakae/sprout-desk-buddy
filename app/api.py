@@ -326,6 +326,8 @@ class SproutApi:
         self._cached_discovered_cubes: list[dict[str, Any]] = []
         self._last_usb_list_ts: float = time.monotonic()
         self._last_release_check: float = 0.0
+        self._last_neighbor_refresh: float = 0.0
+        self._neighbor_refresh_busy = threading.Event()
         self._auto_attempted_fw_ver: str = ""
         self._auto_attempted_app_ver: str = ""
         self._cached_startup_enabled: bool = self._is_startup_enabled()
@@ -480,26 +482,27 @@ class SproutApi:
                     else:
                         log.warning("Quiet cube auto-update failed: %s", res.get("error"))
 
-                # 2. Auto-update Windows companion app exe if running packaged build
+                # 2. Auto-update Windows companion app using NSIS SproutSetup.exe if running packaged build
+                update_url = str(rel.get("installer_url") or rel.get("exe_url") or "")
                 if (
                     getattr(sys, "frozen", False)
                     and rel.get("update_available")
-                    and rel.get("exe_url")
+                    and update_url
                     and latest_ver
                     and latest_ver != self._auto_attempted_app_ver
                 ):
                     self._auto_attempted_app_ver = latest_ver
-                    log.info("Quiet auto-update: updating Sprout.exe -> v%s", latest_ver)
+                    log.info("Quiet auto-update: upgrading app via installer -> v%s", latest_ver)
                     res = apply_windows_exe_update(
-                        str(rel.get("exe_url") or ""),
+                        update_url,
                         launch_minimized=(not self._ui_visible),
                     )
                     if res.get("ok") and res.get("restarting") and self._on_quit_app:
                         self._notify_windows(
                             f"Updating Sprout to v{latest_ver}",
-                            "Restarting quietly in the background...",
+                            "Installing update quietly and restarting...",
                         )
-                        threading.Timer(0.6, self._on_quit_app).start()
+                        threading.Timer(0.4, self._on_quit_app).start()
                     else:
                         log.warning("Quiet app auto-update failed: %s", res.get("error"))
             finally:
@@ -634,6 +637,24 @@ class SproutApi:
 
                 # Check gentle hydration / stretch nudge scheduler
                 self._maybe_send_scheduled_nudge(now)
+
+            # Refresh Wi-Fi neighbor /api/info every 60s so custom nicknames stay live
+            if now - self._last_neighbor_refresh >= 60.0 and self.transport.get_neighbors():
+                if not self._neighbor_refresh_busy.is_set():
+                    self._neighbor_refresh_busy.set()
+                    self._last_neighbor_refresh = now
+
+                    def _nb_worker() -> None:
+                        try:
+                            _, changed = self.transport.refresh_neighbors_info()
+                            if changed:
+                                self._emit_snapshot()
+                        except Exception:
+                            pass
+                        finally:
+                            self._neighbor_refresh_busy.clear()
+
+                    threading.Thread(target=_nb_worker, daemon=True).start()
 
             # Periodic GitHub Releases check every 4 hours (14400s) for quiet auto-update
             if self._last_release_check > 0 and (now - self._last_release_check >= 14400.0):
@@ -1171,23 +1192,57 @@ class SproutApi:
     def set_pet_name(self, name: str) -> dict[str, Any]:
         clean = _sanitize_ascii(name, 18) or "Sprout"
         self.transport.send_command({"cmd": "set_name", "name": clean})
+        with self._settings_lock:
+            paired_id = str(self._settings.get("paired_device_id") or "").strip().lower()
+            if paired_id:
+                self._settings["paired_device_name"] = clean
+                self._save_settings()
+        if paired_id:
+            self.transport.update_discovered_name(paired_id, clean)
         return self.get_state()
 
     def set_birthday(self, month: int, day: int) -> dict[str, Any]:
-        m, d = int(month or 0), int(day or 0)
-        mmdd = ""
+        try:
+            m, d = int(month or 0), int(day or 0)
+        except (TypeError, ValueError):
+            state = self.get_state()
+            state["birthday_saved"] = False
+            state["birthday_error"] = "Please enter a valid day for that month."
+            return state
+
+        if m == 0:
+            with self._settings_lock:
+                self._settings["birthday_mmdd"] = ""
+                self._save_settings()
+            self._push_birthday_to_cube()
+            state = self.get_state()
+            state["birthday_saved"] = True
+            state["birthday_cleared"] = True
+            return state
+
+        valid = False
         if 1 <= m <= 12 and 1 <= d <= 31:
             try:
                 # Use leap year 2024 so Feb 29 is allowed while invalid dates like Feb 31 are rejected
                 datetime.date(2024, m, d)
-                mmdd = f"{m:02d}-{d:02d}"
+                valid = True
             except ValueError:
-                mmdd = ""
+                valid = False
+
+        if not valid:
+            state = self.get_state()
+            state["birthday_saved"] = False
+            state["birthday_error"] = "Please enter a valid day for that month."
+            return state
+
+        mmdd = f"{m:02d}-{d:02d}"
         with self._settings_lock:
             self._settings["birthday_mmdd"] = mmdd
             self._save_settings()
         self._push_birthday_to_cube()
-        return self.get_state()
+        state = self.get_state()
+        state["birthday_saved"] = True
+        return state
 
     def set_countdown(self, label: str, date_str: str) -> dict[str, Any]:
         clean_lbl = _sanitize_ascii(label, 18)
@@ -1216,6 +1271,11 @@ class SproutApi:
         return self.get_state()
 
     # --- Multi-Cube Discovery & 6-Digit PIN Pairing ---
+
+    def refresh_neighbors(self) -> dict[str, Any]:
+        self.transport.refresh_neighbors_info()
+        self._last_neighbor_refresh = time.monotonic()
+        return self.get_state()
 
     def scan_cubes(self) -> dict[str, Any]:
         self._cached_usb_ports = list_serial_ports()
@@ -1453,7 +1513,7 @@ class SproutApi:
 
     def install_app_update(self) -> dict[str, Any]:
         info = self._release_info
-        if not info.get("exe_url"):
+        if not info.get("installer_url"):
             info = check_latest_release()
             if info.get("ok"):
                 self._release_info = info
@@ -1461,9 +1521,11 @@ class SproutApi:
             url = info.get("release_url") or f"https://github.com/{GITHUB_REPO}/releases"
             webbrowser.open(url)
             return {"ok": True, "message": "Opened GitHub Releases in your browser!"}
-        res = apply_windows_exe_update(str(info.get("exe_url") or ""))
+        update_url = str(info.get("installer_url") or info.get("exe_url") or "")
+        log.info("Manual app update requested: url=%s", update_url)
+        res = apply_windows_exe_update(update_url, launch_minimized=False)
         if res.get("ok") and res.get("restarting") and self._on_quit_app:
-            threading.Timer(0.6, self._on_quit_app).start()
+            threading.Timer(0.4, self._on_quit_app).start()
         return res
 
     def refresh_usb_ports(self) -> dict[str, Any]:

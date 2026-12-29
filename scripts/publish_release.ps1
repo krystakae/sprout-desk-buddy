@@ -1,4 +1,4 @@
-# One-command release publisher: bumps version, builds Sprout.exe + firmware images, pushes Git + publishes GitHub Release!
+# One-command release publisher: bumps version, builds SproutSetup.exe + firmware images, pushes Git + publishes GitHub Release!
 param(
     [Parameter(Mandatory=$true)]
     [string]$Version,
@@ -11,7 +11,11 @@ $tag = "v$cleanVer"
 $projDir = Split-Path -Parent $PSScriptRoot
 
 $env:PATH = "C:\Program Files\Git\cmd;$env:PATH"
-$gh = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter "gh.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName)
+$ghCandidates = @(
+    "C:\Program Files\GitHub CLI\gh.exe",
+    (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter "gh.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName)
+) | Where-Object { $_ -and (Test-Path $_) }
+$gh = $ghCandidates | Select-Object -First 1
 if (-not $gh) { $gh = (Get-Command gh -ErrorAction Stop).Source }
 
 # Update APP_VERSION in app/updater.py & FW_VERSION in firmware/src/config.h
@@ -53,11 +57,18 @@ git push origin main
 git push origin $tag --force
 
 $distDir = Join-Path $projDir "dist"
-& $gh release create $tag `
-    (Join-Path $distDir "Sprout.exe") `
-    (Join-Path $distDir "sprout-firmware.bin") `
-    (Join-Path $distDir "sprout-firmware-merged.bin") `
-    --title "Sprout $tag" `
-    --notes $Notes `
-    --latest
+$notesFile = Join-Path $env:TEMP "sprout_release_notes_$cleanVer.md"
+Set-Content -Path $notesFile -Value $Notes -Encoding UTF8
+try {
+    & $gh release create $tag `
+        (Join-Path $distDir "SproutSetup.exe") `
+        (Join-Path $distDir "sprout-firmware.bin") `
+        (Join-Path $distDir "sprout-firmware-merged.bin") `
+        --title "Sprout $tag" `
+        --notes-file $notesFile `
+        --latest
+    if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+} finally {
+    Remove-Item -Force $notesFile -ErrorAction SilentlyContinue
+}
 Write-Output "Published GitHub Release $tag! Installed Sprout apps will automatically detect this update."

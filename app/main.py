@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import sys
 import threading
 import time
@@ -128,9 +129,31 @@ def main() -> None:
             if res == 0 and not quitting["flag"]:
                 show_window()
 
+    def _release_single_instance_handles() -> None:
+        if sys.platform != "win32":
+            return
+        try:
+            kernel32 = ctypes.windll.kernel32
+            if _show_event_handle:
+                kernel32.CloseHandle(_show_event_handle)
+            if _mutex_handle:
+                kernel32.CloseHandle(_mutex_handle)
+        except Exception:
+            pass
+
     def quit_app(*_args: Any) -> None:
         quitting["flag"] = True
-        api.stop()
+
+        def _force_exit_watchdog() -> None:
+            time.sleep(2.5)
+            _release_single_instance_handles()
+            os._exit(0)
+
+        threading.Thread(target=_force_exit_watchdog, daemon=True).start()
+        try:
+            api.stop()
+        except Exception:
+            pass
         if tray_ref:
             try:
                 tray_ref[0].stop()
@@ -141,6 +164,7 @@ def main() -> None:
                 window_ref[0].destroy()
             except Exception:
                 pass
+        _release_single_instance_handles()
 
     api.set_quit_callback(quit_app)
 

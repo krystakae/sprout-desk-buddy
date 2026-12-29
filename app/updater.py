@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
 import subprocess
 import sys
@@ -14,7 +15,9 @@ from typing import Any
 import requests
 import serial.tools.list_ports
 
-APP_VERSION = "1.2.0"
+log = logging.getLogger("sprout.updater")
+
+APP_VERSION = "1.3.0"
 GITHUB_REPO = "krystakae/sprout-desk-buddy"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -58,19 +61,27 @@ def check_latest_release() -> dict[str, Any]:
         latest_ver = tag.lstrip("vV")
         assets = data.get("assets") or []
 
-        exe_url = ""
+        installer_url = ""
+        installer_size = 0
+        standalone_exe_url = ""
         fw_ota_url = ""
         fw_merged_url = ""
         for a in assets:
             name = str(a.get("name") or "").lower()
             url = str(a.get("browser_download_url") or "")
+            size = int(a.get("size") or 0)
             if name.endswith(".exe"):
-                exe_url = url
+                if "setup" in name or "installer" in name:
+                    installer_url = url
+                    installer_size = size
+                elif not standalone_exe_url:
+                    standalone_exe_url = url
             elif "merged" in name and name.endswith(".bin"):
                 fw_merged_url = url
             elif name.endswith(".bin"):
                 fw_ota_url = url
 
+        exe_url = installer_url or standalone_exe_url
         update_avail = parse_version(latest_ver) > parse_version(APP_VERSION)
         return {
             "ok": True,
@@ -80,6 +91,8 @@ def check_latest_release() -> dict[str, Any]:
             "update_available": update_avail,
             "release_url": str(data.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases"),
             "notes": str(data.get("body") or "")[:300],
+            "installer_url": installer_url,
+            "installer_size": installer_size,
             "exe_url": exe_url,
             "fw_ota_url": fw_ota_url,
             "fw_merged_url": fw_merged_url,
@@ -140,55 +153,72 @@ def download_file(url: str, dest: Path, timeout: float = 60.0) -> Path:
         raise
 
 
-def apply_windows_exe_update(exe_url: str, launch_minimized: bool = False) -> dict[str, Any]:
-    """Download updated Sprout.exe and spawn a tiny Windows self-replace + relaunch helper."""
+def resolve_install_dir() -> Path:
+    """Return the active NSIS installation directory, or the standard per-user default."""
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        if (exe_dir / "Uninstall.exe").exists() or (exe_dir / "_internal").exists():
+            return exe_dir
+    return Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "Programs" / "SproutDeskBuddy"
+
+
+def build_nsis_update_command(
+    installer_path: Path,
+    install_dir: Path,
+    wait_pid: int,
+    launch_minimized: bool = False,
+) -> str:
+    """Build silent NSIS upgrade command string. /D= MUST be last and unquoted per NSIS spec."""
+    min_flag = " /MINIMIZED" if launch_minimized else ""
+    return f'"{installer_path}" /S /UPDATE{min_flag} /WAITPID={int(wait_pid)} /D={install_dir}'
+
+
+def apply_windows_exe_update(installer_url: str, launch_minimized: bool = False) -> dict[str, Any]:
+    """Download SproutSetup.exe, verify PE header/size, and launch silent NSIS upgrade + relaunch."""
     if not getattr(sys, "frozen", False):
         return {
             "ok": False,
-            "error": "You are running from Python source. Install Sprout.exe or run git pull to update.",
+            "error": "You are running from Python source. Run SproutSetup.exe or git pull to update.",
         }
-    if not exe_url:
-        return {"ok": False, "error": "Release does not include a Sprout.exe download."}
+    if not installer_url:
+        return {"ok": False, "error": "Release does not include a SproutSetup.exe installer download."}
 
-    current_exe = Path(sys.executable).resolve()
+    install_dir = resolve_install_dir()
     tmp_dir = Path(tempfile.gettempdir()) / "SproutUpdater"
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    new_exe = tmp_dir / "Sprout_new.exe"
-    bat_path = tmp_dir / "apply_update.cmd"
-    launch_args = " --minimized" if launch_minimized else ""
+    target_path = tmp_dir / f"SproutSetup_update_{os.getpid()}_{int(time.time())}.exe"
 
     try:
-        download_file(exe_url, new_exe, timeout=90.0)
-        pid = os.getpid()
-        script = (
-            "@echo off\r\n"
-            f"set PID={pid}\r\n"
-            "set RETRIES=0\r\n"
-            ":waitloop\r\n"
-            'tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL\r\n'
-            "if not errorlevel 1 (\r\n"
-            "  timeout /t 1 /nobreak >NUL\r\n"
-            "  goto waitloop\r\n"
-            ")\r\n"
-            ":moveloop\r\n"
-            "timeout /t 1 /nobreak >NUL\r\n"
-            f'move /Y "{new_exe}" "{current_exe}" >NUL 2>&1\r\n'
-            "if errorlevel 1 (\r\n"
-            "  set /A RETRIES+=1\r\n"
-            "  if %RETRIES% LSS 10 goto moveloop\r\n"
-            ")\r\n"
-            f'start "" "{current_exe}"{launch_args}\r\n'
-            'del "%~f0"\r\n'
+        downloaded = download_file(installer_url, target_path, timeout=120.0)
+        if not downloaded.exists():
+            raise IOError("Downloaded installer file is missing.")
+        size = downloaded.stat().st_size
+        if size < 1_000_000:
+            raise IOError(f"Downloaded installer looks too small ({size} bytes).")
+        with open(downloaded, "rb") as f:
+            magic = f.read(2)
+        if magic != b"MZ":
+            raise IOError("Downloaded file is not a valid Windows executable.")
+
+        cmd_str = build_nsis_update_command(
+            installer_path=downloaded,
+            install_dir=install_dir,
+            wait_pid=os.getpid(),
+            launch_minimized=launch_minimized,
         )
-        bat_path.write_text(script, encoding="utf-8")
+        log.info("Launching NSIS silent update (%d bytes): %s", size, cmd_str)
         subprocess.Popen(
-            ["cmd.exe", "/c", str(bat_path)],
-            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS,
+            cmd_str,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
             close_fds=True,
         )
-        return {"ok": True, "restarting": True, "message": "Update downloaded! Restarting Sprout..."}
+        return {"ok": True, "restarting": True, "message": "Installer downloaded! Upgrading & restarting Sprout..."}
     except Exception as exc:
+        log.warning("Windows installer update failed: %s", exc)
         return {"ok": False, "error": f"Update failed: {exc}"}
+
+
+apply_windows_installer_update = apply_windows_exe_update
 
 
 def list_serial_ports() -> list[dict[str, Any]]:

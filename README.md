@@ -45,7 +45,7 @@
 
 ## 🚀 Super Easy Quick Start (Zero Coding Needed!)
 
-1. **Grab `Sprout.exe`** from the [**Latest Release**](https://github.com/krystakae/sprout-desk-buddy/releases/latest) and open it! (The firmware is already tucked right inside `Sprout.exe` so it works offline too!)
+1. **Grab `SproutSetup.exe`** from the [**Latest Release**](https://github.com/krystakae/sprout-desk-buddy/releases/latest) and run the cozy installer! It installs for your Windows account (no admin prompt needed!), adds Start Menu & Desktop shortcuts, includes a clean uninstaller in Add/Remove Programs, and tucks the offline firmware right inside.
 2. **First-Time Cube Setup (Only Once!):**
    * Gently slide open your **NM-TV-1.54** cube shell to peek at the back of the little board (check the easy photo guide in [**`docs/HARDWARE.md`**](docs/HARDWARE.md)).
    * Unplug USB-C, touch tweezers across the two **`BOOT`** silver pads, plug USB-C back in for ~1 second, then let go (the screen stays dark, that means it's ready!).
@@ -87,11 +87,11 @@ cd sprout-desk-buddy
 python -m venv .venv
 .\.venv\Scripts\pip install platformio pyinstaller esptool -r app\requirements.txt
 
-# 2. Build firmware + standalone Sprout.exe + install on Windows
+# 2. Build firmware + PyInstaller app bundle + NSIS SproutSetup.exe installer + install silently
 .\scripts\build_release.ps1 -Install
 
-# 3. Publish a new GitHub Release (builds everything, tags, pushes & uploads assets)
-.\scripts\publish_release.ps1 -Version "1.2.0" -Notes "Super cute pairing, buddy visits, Wi-Fi scanner, and quiet auto-updates!"
+# 3. Publish a new GitHub Release (builds everything, tags, pushes & uploads SproutSetup.exe + firmware bins)
+.\scripts\publish_release.ps1 -Version "1.3.0" -Notes "Proper Windows installer, silent auto-updates, birthday magic fix, and buddy nickname tags!"
 ```
 
 ---

@@ -178,8 +178,51 @@ public:
             p.paired = (MDNS.txt(i, "paired") == "1");
             p.lastSeenMs = now;
         }
+        // Refresh live /api/info for each discovered peer so custom nicknames never go stale in mDNS cache
+        for (uint8_t i = 0; i < count; i++) {
+            refreshPeerInfo(_rt->peers[i]);
+        }
         _rt->peerCount = count;
         return count;
+    }
+
+    bool refreshPeerInfo(PeerInfo& p) {
+        if (WiFi.status() != WL_CONNECTED || p.ip[0] == '\0') return false;
+        char url[64];
+        snprintf(url, sizeof(url), "http://%s/api/info", p.ip);
+        HTTPClient http;
+        http.setConnectTimeout(450);
+        http.setTimeout(600);
+        if (!http.begin(url)) return false;
+        http.addHeader("Connection", "close");
+        int code = http.GET();
+        if (code != HTTP_CODE_OK) {
+            http.end();
+            return false;
+        }
+        String payload = http.getString();
+        http.end();
+        JsonDocument doc;
+        if (deserializeJson(doc, payload) != DeserializationError::Ok) return false;
+        const char* nm = doc["name"] | "";
+        if (nm[0] != '\0') {
+            strncpy(p.name, nm, sizeof(p.name) - 1);
+            p.name[sizeof(p.name) - 1] = '\0';
+        }
+        const char* fw = doc["fw"] | "";
+        if (fw[0] != '\0') {
+            strncpy(p.fw, fw, sizeof(p.fw) - 1);
+            p.fw[sizeof(p.fw) - 1] = '\0';
+        }
+        const char* th = doc["theme"] | "";
+        if (th[0] != '\0') p.theme = themeFromName(th);
+        const char* ac = doc["accessory"] | "";
+        if (ac[0] != '\0') p.acc = accessoryFromName(ac);
+        if (doc["visits_enabled"].is<bool>()) p.visitsEnabled = doc["visits_enabled"].as<bool>();
+        if (doc["busy"].is<bool>()) p.busy = doc["busy"].as<bool>();
+        if (doc["paired"].is<bool>()) p.paired = doc["paired"].as<bool>();
+        p.lastSeenMs = millis();
+        return true;
     }
 
     bool postPeerJson(const char* peerIp, const char* path, const String& jsonBody, String* replyOut = nullptr) {
@@ -398,6 +441,7 @@ private:
         bindVisitRoute("/api/visit/leave", "leave");
         bindVisitRoute("/api/visit/pat", "pat");
         bindVisitRoute("/api/visit/social", "social");
+        bindVisitRoute("/api/visit/rename", "rename");
 
         // Built-in Wireless OTA Update page & auth-gated endpoint
         _server.on("/ota", HTTP_GET, [this]() {

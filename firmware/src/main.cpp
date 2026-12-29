@@ -33,7 +33,7 @@ static constexpr unsigned long PAIR_LOCK_MS = 30000UL;
 static constexpr unsigned long DEFAULT_VISIT_MS = 180000UL;
 static constexpr unsigned long AUTO_VISIT_MIN_MS = 2700000UL; // 45 min
 static constexpr unsigned long AUTO_VISIT_MAX_MS = 5400000UL; // 90 min
-static constexpr unsigned long PEER_SCAN_INTERVAL_MS = 600000UL; // 10 min
+static constexpr unsigned long PEER_SCAN_INTERVAL_MS = 120000UL; // 2 min
 
 // --- Constant-time string compare for pairing PIN & token ---
 bool secureStrEq(const char* a, const char* b) {
@@ -946,6 +946,21 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
         return "{\"ok\":true}";
     }
 
+    if (action == "rename") {
+        const char* fromId = doc["from_id"] | "";
+        if (rt.visitState != VisitState::Home &&
+            (fromId[0] == '\0' || strcmp(rt.peerId, fromId) == 0)) {
+            char newName[20] = "";
+            sanitizeText(doc["from_name"] | "", newName, sizeof(newName), "");
+            if (newName[0] != '\0') {
+                strncpy(rt.peerName, newName, sizeof(rt.peerName) - 1);
+                rt.peerName[sizeof(rt.peerName) - 1] = '\0';
+            }
+        }
+        httpStatus = 200;
+        return "{\"ok\":true}";
+    }
+
     httpStatus = 400;
     return "{\"ok\":false,\"error\":\"unknown_visit_action\"}";
 }
@@ -1187,6 +1202,14 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         cfg.name[sizeof(cfg.name) - 1] = '\0';
         saveConfig();
         net.updateMdnsTxt();
+        if (rt.visitState != VisitState::Home && rt.peerIp[0] != '\0') {
+            JsonDocument rbody;
+            rbody["from_id"] = rt.deviceId;
+            rbody["from_name"] = cfg.name;
+            String rpayload;
+            serializeJson(rbody, rpayload);
+            net.postPeerJson(rt.peerIp, "/api/visit/rename", rpayload);
+        }
         return buildStatusJson();
     }
 

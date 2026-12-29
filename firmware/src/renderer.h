@@ -1254,40 +1254,81 @@ private:
         }
     }
 
+    // --- Helper: format "<myName> & <peerName>" cleanly to fit 240px header in Font 2 ---
+    static void formatHostingHeader(const char* myName, const char* peerName, char* out, size_t outSize) {
+        const char* a = (myName && myName[0]) ? myName : "Sprout";
+        const char* b = (peerName && peerName[0]) ? peerName : "Friend";
+        size_t la = strlen(a);
+        size_t lb = strlen(b);
+        if (la + lb + 3 <= 28) {
+            snprintf(out, outSize, "%s & %s", a, b);
+        } else {
+            snprintf(out, outSize, "%.12s & %.12s", a, b);
+        }
+    }
+
+    // --- Helper: persistent nickname pill under visiting buddy sprite ---
+    void drawVisitorNamePill(BandCanvas& c, int cx, int cy, const char* name, const ThemePalette& vPal) {
+        char nm[19];
+        const char* src = (name && name[0]) ? name : "Friend";
+        strncpy(nm, src, sizeof(nm) - 1);
+        nm[sizeof(nm) - 1] = '\0';
+        int len = (int)strlen(nm);
+        int w = constrain(len * 7 + 16, 46, 152);
+        int x = constrain(cx - w / 2, 6, SCREEN_W - w - 6);
+        int y = cy - 9;
+        c.fillRoundRect(x, y, w, 18, 9, rgb565(30, 42, 36));
+        c.drawRoundRect(x, y, w, 18, 9, vPal.capHighlight);
+        c.s.setTextDatum(MC_DATUM);
+        c.s.setTextColor(rgb565(254, 248, 232));
+        c.drawString(nm, x + w / 2, cy, 2);
+    }
+
     // --- SCENE 1: Sprout's Cozy Cottagecore Log-Home Scene ---
     // --- Visiting Signpost (when Sprout is away visiting a buddy) ---
     void drawVisitSignpost(BandCanvas& c, int cx, int baseY, const ThemePalette& pal, const SproutRuntime& rt, const FrameAnim& anim, bool mini = false) {
         if (mini) {
-            char buf[32];
+            char buf[34];
             snprintf(buf, sizeof(buf), "Visiting %s", rt.peerName[0] ? rt.peerName : "friend");
-            c.fillRoundRect(cx - 72, baseY - 12, 144, 24, 10, rgb565(98, 66, 44));
-            c.drawRoundRect(cx - 72, baseY - 12, 144, 24, 10, rgb565(204, 166, 122));
+            int w = constrain((int)strlen(buf) * 7 + 20, 120, 218);
+            c.fillRoundRect(cx - w / 2, baseY - 12, w, 24, 10, rgb565(98, 66, 44));
+            c.drawRoundRect(cx - w / 2, baseY - 12, w, 24, 10, rgb565(204, 166, 122));
             c.s.setTextDatum(MC_DATUM);
             c.s.setTextColor(rgb565(254, 244, 222));
             c.drawString(buf, cx, baseY, 2);
             return;
         }
-        // Wooden post planted in meadow grass
+        // Wooden post planted in meadow grass (shifted slightly left to stay clear of log home at x=128)
         c.fillEllipse(cx, baseY + 34, 18, 5, pal.mossDark);
         c.fillRoundRect(cx - 4, baseY - 12, 8, 46, 2, rgb565(126, 86, 56));
         c.drawFastVLine(cx - 2, baseY - 10, 42, rgb565(156, 114, 78));
-        // Pointed wooden sign board
+        // Pointed wooden sign board (fits up to 16 chars cleanly)
         uint16_t boardDark = rgb565(96, 64, 42);
         uint16_t boardMain = rgb565(168, 122, 82);
         uint16_t boardTrim = rgb565(214, 178, 136);
-        c.fillRoundRect(cx - 46, baseY - 22, 90, 34, 6, boardDark);
-        c.fillRoundRect(cx - 44, baseY - 20, 86, 30, 5, boardMain);
-        c.fillTriangle(cx + 40, baseY - 18, cx + 56, baseY - 5, cx + 40, baseY + 8, boardDark);
-        c.fillTriangle(cx + 39, baseY - 16, cx + 52, baseY - 5, cx + 39, baseY + 6, boardMain);
-        c.drawFastHLine(cx - 38, baseY - 18, 72, boardTrim);
+        int bx = cx - 54;
+        int bw = 104;
+        c.fillRoundRect(bx, baseY - 22, bw, 34, 6, boardDark);
+        c.fillRoundRect(bx + 2, baseY - 20, bw - 4, 30, 5, boardMain);
+        c.fillTriangle(bx + bw - 4, baseY - 18, bx + bw + 8, baseY - 5, bx + bw - 4, baseY + 8, boardDark);
+        c.fillTriangle(bx + bw - 5, baseY - 16, bx + bw + 4, baseY - 5, bx + bw - 5, baseY + 6, boardMain);
+        c.drawFastHLine(bx + 8, baseY - 18, bw - 20, boardTrim);
         c.s.setTextDatum(MC_DATUM);
         c.s.setTextColor(rgb565(254, 246, 226));
-        c.drawString("Visiting", cx - 2, baseY - 11, 2);
+        c.drawString("Visiting", bx + bw / 2, baseY - 11, 2);
         c.s.setTextColor(rgb565(254, 226, 142));
-        char nm[14];
-        strncpy(nm, rt.peerName[0] ? rt.peerName : "friend", sizeof(nm) - 1);
-        nm[sizeof(nm) - 1] = '\0';
-        c.drawString(nm, cx - 2, baseY + 2, 2);
+        char nm[19];
+        const char* src = rt.peerName[0] ? rt.peerName : "friend";
+        size_t slen = strlen(src);
+        if (slen > 16) {
+            memcpy(nm, src, 14);
+            nm[14] = '.';
+            nm[15] = '.';
+            nm[16] = '\0';
+        } else {
+            memcpy(nm, src, slen + 1);
+        }
+        c.drawString(nm, bx + bw / 2, baseY + 2, 2);
         // Tiny bobbing heart above signpost
         int hy = baseY - 34 + (int)(sinf(anim.tSec * 3.0f) * 3.0f);
         drawHeart(c, cx, hy, 4, pal.heartColor);
@@ -1557,11 +1598,13 @@ private:
         // 6. Awake Sprout standing happily in the meadow, OR away signpost, OR hosting a friend, OR Windy skit!
         if (!anim.isSleeping) {
             if (rt.visitState == VisitState::Away) {
-                drawVisitSignpost(c, 78, 178, pal, rt, anim, false);
+                drawVisitSignpost(c, 64, 178, pal, rt, anim, false);
             } else if (rt.visitState == VisitState::Hosting) {
                 drawSproutAwake(c, 56, 172, pal, anim, rt, false);
                 AccessoryPref vAcc = resolveActiveAccessory(rt.peerAcc, rt.year, rt.month, rt.day);
-                drawSproutVisitor(c, 126, 182, getThemePalette(rt.peerTheme), vAcc, anim, false);
+                const ThemePalette& vPal = getThemePalette(rt.peerTheme);
+                drawSproutVisitor(c, 126, 182, vPal, vAcc, anim, false);
+                drawVisitorNamePill(c, 126, 226, rt.peerName, vPal);
                 int hy = 128 + (int)(sinf(anim.tSec * 2.8f) * 6.0f);
                 if (sinf(anim.tSec * 1.4f) > -0.2f) {
                     drawHeart(c, 92, hy, 4, pal.heartColor);
@@ -1838,10 +1881,16 @@ private:
             }
         }
 
-        // Top subtle Wi-Fi / Name header
+        // Top subtle Wi-Fi / Name header (shows both buddies while hosting!)
         c.s.setTextDatum(MC_DATUM);
         c.s.setTextColor(pal.clockSubtext);
-        c.drawString(cfg.name, 120, 22, 2);
+        if (rt.visitState == VisitState::Hosting && rt.peerName[0] != '\0') {
+            char hdr[36];
+            formatHostingHeader(cfg.name, rt.peerName, hdr, sizeof(hdr));
+            c.drawString(hdr, 120, 22, 2);
+        } else {
+            c.drawString(cfg.name, 120, 22, 2);
+        }
 
         // Big readable Time display!
         int dispH = rt.timeValid ? rt.hour : 12;
@@ -2055,7 +2104,13 @@ private:
 
         c.s.setTextDatum(MC_DATUM);
         c.s.setTextColor(pal.clockSubtext);
-        c.drawString("PC Potions", 120, 22, 2);
+        if (rt.visitState == VisitState::Hosting && rt.peerName[0] != '\0') {
+            char hdr[36];
+            formatHostingHeader(cfg.name, rt.peerName, hdr, sizeof(hdr));
+            c.drawString(hdr, 120, 22, 2);
+        } else {
+            c.drawString("PC Potions", 120, 22, 2);
+        }
 
         for (int i = 0; i < 6; i++) {
             int fx = 18 + i * 40 + (int)(sinf(anim.tSec * 1.1f + i) * 7.0f);

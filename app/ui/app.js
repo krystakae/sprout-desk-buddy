@@ -241,10 +241,10 @@ let state = {
   now_playing: { playing: false, title: "", artist: "" },
   on_air: { active: false, app: "", mic: false, cam: false },
   system_stats: { cpu: 0, ram: 0, gpu: -1, fullscreen: false, game_name: "" },
-  release: { current_version: "1.2.0", latest_version: "1.2.0", update_available: false },
+  release: { current_version: "1.3.0", latest_version: "1.3.0", update_available: false },
   usb_ports: [],
-  app_version: "1.2.0",
-  target_fw_version: "1.2.0",
+  app_version: "1.3.0",
+  target_fw_version: "1.3.0",
   cube_update_available: false,
   ota_bin_exists: true,
   auto_update_enabled: true,
@@ -256,6 +256,40 @@ let otaInProgress = false;
 let pairPickerOpen = false;
 let pairBannerDismissed = false;
 let activePairTarget = null; // { device_id, name, ip, usb_port }
+
+let _bdayDirty = false;
+let _lastBdaySig = "";
+let _countdownDirty = false;
+let _lastCountdownSig = "";
+let _scheduleDirty = false;
+let _lastScheduleSig = "";
+let _gesturesDirty = false;
+let _lastGesturesSig = "";
+let _petNameDirty = false;
+let _lastPetNameSig = "";
+let _lastBrightInputMs = 0;
+
+function maxDaysForMonth(mo) {
+  return mo === 2 ? 29 : ([4, 6, 9, 11].includes(mo) ? 30 : 31);
+}
+
+function effectiveBirthday(d, s, connected) {
+  if (connected && Number(d.bday_month) > 0 && Number(d.bday_day) > 0) {
+    return { mo: Number(d.bday_month), dy: Number(d.bday_day) };
+  }
+  const raw = String((s && s.birthday_mmdd) || "").trim();
+  if (raw.includes("-")) {
+    const parts = raw.split("-");
+    if (parts.length === 2 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1])) {
+      const m = Number(parts[0]);
+      const dy = Number(parts[1]);
+      if (m >= 1 && m <= 12 && dy >= 1 && dy <= maxDaysForMonth(m)) {
+        return { mo: m, dy };
+      }
+    }
+  }
+  return { mo: 0, dy: 0 };
+}
 
 let localHearts = [];
 let localHappyUntil = 0;
@@ -619,7 +653,7 @@ function renderControls() {
   // Quick controls & stats
   const cubeFwPill = document.getElementById("cubeFwPill");
   const cubeFw = d.fw ? String(d.fw) : "";
-  const targetFw = state.target_fw_version || state.app_version || "1.2.0";
+  const targetFw = state.target_fw_version || state.app_version || "1.3.0";
   if (c.connected && cubeFw) {
     if (state.cube_update_available) {
       cubeFwPill.textContent = `Cube v${cubeFw} -> v${targetFw}`;
@@ -718,11 +752,15 @@ function renderControls() {
     }
   }
 
-  // Event Countdown inputs & live status pill
+  // Event Countdown inputs & live status pill (dirty/signature guarded against 2s poll)
   const cdLbl = document.getElementById("inpCountdownLabel");
   const cdDate = document.getElementById("inpCountdownDate");
-  if (document.activeElement !== cdLbl) cdLbl.value = s.countdown_label || "";
-  if (document.activeElement !== cdDate) cdDate.value = s.countdown_date || "";
+  const cdSig = `${s.countdown_label || ""}|${s.countdown_date || ""}`;
+  if (!_countdownDirty && cdSig !== _lastCountdownSig && document.activeElement !== cdLbl && document.activeElement !== cdDate) {
+    cdLbl.value = s.countdown_label || "";
+    cdDate.value = s.countdown_date || "";
+    _lastCountdownSig = cdSig;
+  }
   const cdBadge = document.getElementById("countdownBadge");
   if (s.countdown_label && s.countdown_date) {
     const parts = String(s.countdown_date).split("-").map(Number);
@@ -753,17 +791,40 @@ function renderControls() {
     gqSub.textContent = `CPU ${sys.cpu || 0}% · RAM ${sys.ram || 0}% · GPU ${gpuStr}`;
   }
 
-  // Pet name, birthday & gesture selects
+  // Pet name, birthday & gesture selects (dirty/signature guarded so 2s poll never clobbers multi-field edits)
   const petNameEl = document.getElementById("inpPetName");
-  if (document.activeElement !== petNameEl) petNameEl.value = d.name || "Sprout";
+  const pnSig = String(d.name || "Sprout");
+  if (!_petNameDirty && pnSig !== _lastPetNameSig && document.activeElement !== petNameEl) {
+    petNameEl.value = pnSig;
+    _lastPetNameSig = pnSig;
+  }
+
   const bmoEl = document.getElementById("selBdayMonth");
   const bdyEl = document.getElementById("inpBdayDay");
-  if (document.activeElement !== bmoEl) bmoEl.value = String(d.bday_month || 0);
-  if (document.activeElement !== bdyEl) bdyEl.value = String(d.bday_day || 0);
+  const effBday = effectiveBirthday(d, s, Boolean(c.connected));
+  const bdaySig = `${effBday.mo}-${effBday.dy}`;
+  if (!_bdayDirty && bdaySig !== _lastBdaySig && document.activeElement !== bmoEl && document.activeElement !== bdyEl) {
+    bmoEl.value = String(effBday.mo);
+    if (effBday.mo === 0) {
+      bdyEl.disabled = true;
+      bdyEl.value = "";
+      bdyEl.max = "31";
+    } else {
+      bdyEl.disabled = false;
+      bdyEl.max = String(maxDaysForMonth(effBday.mo));
+      bdyEl.value = String(effBday.dy);
+    }
+    _lastBdaySig = bdaySig;
+  }
+
   const dtEl = document.getElementById("selDoubleTap");
   const lpEl = document.getElementById("selLongPress");
-  if (document.activeElement !== dtEl) dtEl.value = String(d.double_tap_action || 0);
-  if (document.activeElement !== lpEl) lpEl.value = String(d.long_press_action || 0);
+  const gSig = `${d.double_tap_action || 0}|${d.long_press_action || 0}`;
+  if (!_gesturesDirty && gSig !== _lastGesturesSig && document.activeElement !== dtEl && document.activeElement !== lpEl) {
+    dtEl.value = String(d.double_tap_action || 0);
+    lpEl.value = String(d.long_press_action || 0);
+    _lastGesturesSig = gSig;
+  }
   const dtLabels = [
     "Cycle between Pet, Clock & PC Potions views",
     "Switch between Sprout's Log Home & Cozy Clock",
@@ -839,24 +900,29 @@ function renderControls() {
     }
   }
 
-  // Sliders (only update if not actively dragging)
+  // Sliders (only update if not actively dragging or just adjusted)
+  const brightCooldown = (performance.now() - _lastBrightInputMs) < 500;
   const rngBright = document.getElementById("rngBright");
-  if (document.activeElement !== rngBright) {
+  if (!brightCooldown && document.activeElement !== rngBright) {
     rngBright.value = d.brightness ?? 80;
     document.getElementById("lblBright").textContent = `${rngBright.value}%`;
   }
   const rngNight = document.getElementById("rngNightDim");
-  if (document.activeElement !== rngNight) {
+  if (!brightCooldown && document.activeElement !== rngNight) {
     rngNight.value = d.night_dim ?? 22;
     document.getElementById("lblNightDim").textContent = `${rngNight.value}%`;
   }
 
-  // Schedule
+  // Schedule (dirty/signature guarded against 2s poll)
   document.getElementById("chkAutoSleep").checked = d.auto_sleep !== false;
   const wakeEl = document.getElementById("inpWakeTime");
   const sleepEl = document.getElementById("inpSleepTime");
-  if (document.activeElement !== wakeEl) wakeEl.value = minsToTimeInput(d.wake_min ?? 450);
-  if (document.activeElement !== sleepEl) sleepEl.value = minsToTimeInput(d.sleep_min ?? 1350);
+  const schSig = `${d.wake_min ?? 450}|${d.sleep_min ?? 1350}`;
+  if (!_scheduleDirty && schSig !== _lastScheduleSig && document.activeElement !== wakeEl && document.activeElement !== sleepEl) {
+    wakeEl.value = minsToTimeInput(d.wake_min ?? 450);
+    sleepEl.value = minsToTimeInput(d.sleep_min ?? 1350);
+    _lastScheduleSig = schSig;
+  }
 
   // Rotation & Units
   document.querySelectorAll("#rotGroup button").forEach((b) => {
@@ -914,7 +980,7 @@ function renderControls() {
   document.getElementById("chkMinTray").checked = s.minimize_to_tray !== false;
   document.getElementById("chkAutoUpdate").checked = state.auto_update_enabled !== false;
   document.getElementById("chkAutoStart").checked = Boolean(state.start_with_windows);
-  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.2.0"}`;
+  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.3.0"}`;
 
   // Top-Bar Update Button & GitHub/Cube Update Drawer
   const rel = state.release || {};
@@ -931,7 +997,7 @@ function renderControls() {
   btnInstall.classList.toggle("hidden", !hasAppUpdate);
 
   const bannerText = document.getElementById("updateBannerText");
-  const appVer = state.app_version || "1.2.0";
+  const appVer = state.app_version || "1.3.0";
   if (hasAppUpdate && hasCubeUpdate) {
     bannerText.textContent = `✨ App v${rel.latest_version} & Cube v${targetFw} updates available!`;
   } else if (hasAppUpdate) {
@@ -1197,7 +1263,8 @@ function computeAnim(d, nowMs, nowDate) {
 
   const curMonth = d.month || (nowDate.getMonth() + 1);
   const curDay = d.day || nowDate.getDate();
-  const isBirthday = Boolean(Number(d.bday_month) > 0 && Number(d.bday_month) === curMonth && Number(d.bday_day) === curDay);
+  const effBday = effectiveBirthday(d, state.settings, Boolean(state.connection && state.connection.connected));
+  const isBirthday = Boolean(effBday.mo > 0 && effBday.mo === curMonth && effBday.dy === curDay);
   const isDecember = (curMonth === 12);
   const isSpringSakura = (curMonth === 3 || curMonth === 4);
   const isAutumnLeaves = (curMonth === 10);
@@ -2108,24 +2175,48 @@ function drawSpeechBubble(d, pal) {
   }
 }
 
+function formatHostingHeader(myName, peerName) {
+  const a = String(myName || "").trim() || "Sprout";
+  const b = String(peerName || "").trim() || "Friend";
+  if (a.length + b.length + 3 <= 28) {
+    return `${a} & ${b}`;
+  }
+  return `${a.slice(0, 12)} & ${b.slice(0, 12)}`;
+}
+
+function drawVisitorNamePill(cx, cy, name, vPal) {
+  const nm = (String(name || "").trim() || "Friend").slice(0, 18);
+  const w = Math.max(46, Math.min(152, nm.length * 7 + 16));
+  const x = Math.max(6, Math.min(SCREEN_W - w - 6, Math.trunc(cx - w / 2)));
+  const y = cy - 9;
+  cDraw.fillRoundRect(x, y, w, 18, 9, [30, 42, 36]);
+  cDraw.drawRoundRect(x, y, w, 18, 9, vPal.capHighlight);
+  cDraw.drawText(nm, x + Math.trunc(w / 2), cy, [254, 248, 232], 11.5, "600", "center", "middle");
+}
+
 function drawVisitSignpost(cx, baseY, pal, d, anim, mini) {
   if (mini) {
     const label = `Visiting ${d.peer_name || "friend"}`;
-    cDraw.fillRoundRect(cx - 72, baseY - 12, 144, 24, 10, [98, 66, 44]);
-    cDraw.drawRoundRect(cx - 72, baseY - 12, 144, 24, 10, [204, 166, 122]);
+    const w = Math.max(120, Math.min(218, label.length * 7 + 20));
+    cDraw.fillRoundRect(cx - Math.trunc(w / 2), baseY - 12, w, 24, 10, [98, 66, 44]);
+    cDraw.drawRoundRect(cx - Math.trunc(w / 2), baseY - 12, w, 24, 10, [204, 166, 122]);
     cDraw.drawText(label, cx, baseY, [254, 244, 222], 11.5, "600", "center", "middle");
     return;
   }
   cDraw.fillEllipse(cx, baseY + 34, 18, 5, pal.mossDark);
   cDraw.fillRoundRect(cx - 4, baseY - 12, 8, 46, 2, [126, 86, 56]);
   cDraw.drawFastVLine(cx - 2, baseY - 10, 42, [156, 114, 78]);
-  cDraw.fillRoundRect(cx - 46, baseY - 22, 90, 34, 6, [96, 64, 42]);
-  cDraw.fillRoundRect(cx - 44, baseY - 20, 86, 30, 5, [168, 122, 82]);
-  cDraw.fillTriangle(cx + 40, baseY - 18, cx + 56, baseY - 5, cx + 40, baseY + 8, [96, 64, 42]);
-  cDraw.fillTriangle(cx + 39, baseY - 16, cx + 52, baseY - 5, cx + 39, baseY + 6, [168, 122, 82]);
-  cDraw.drawFastHLine(cx - 38, baseY - 18, 72, [214, 178, 136]);
-  cDraw.drawText("Visiting", cx - 2, baseY - 11, [254, 246, 226], 11, "600", "center", "middle");
-  cDraw.drawText(String(d.peer_name || "friend").slice(0, 12), cx - 2, baseY + 2, [254, 226, 142], 11.5, "700", "center", "middle");
+  const bx = cx - 54;
+  const bw = 104;
+  cDraw.fillRoundRect(bx, baseY - 22, bw, 34, 6, [96, 64, 42]);
+  cDraw.fillRoundRect(bx + 2, baseY - 20, bw - 4, 30, 5, [168, 122, 82]);
+  cDraw.fillTriangle(bx + bw - 4, baseY - 18, bx + bw + 8, baseY - 5, bx + bw - 4, baseY + 8, [96, 64, 42]);
+  cDraw.fillTriangle(bx + bw - 5, baseY - 16, bx + bw + 4, baseY - 5, bx + bw - 5, baseY + 6, [168, 122, 82]);
+  cDraw.drawFastHLine(bx + 8, baseY - 18, bw - 20, [214, 178, 136]);
+  cDraw.drawText("Visiting", bx + Math.trunc(bw / 2), baseY - 11, [254, 246, 226], 11, "600", "center", "middle");
+  const rawNm = String(d.peer_name || "friend");
+  const shownNm = rawNm.length > 16 ? rawNm.slice(0, 14) + ".." : rawNm;
+  cDraw.drawText(shownNm, bx + Math.trunc(bw / 2), baseY + 2, [254, 226, 142], 11.5, "700", "center", "middle");
   const hy = baseY - 34 + Math.trunc(Math.sin(anim.tSec * 3.0) * 3.0);
   drawHeart(cx, hy, 4, pal.heartColor);
 }
@@ -2328,12 +2419,13 @@ function drawPetScene(d, pal, anim, nowMs) {
   // 6. Awake Sprout OR visiting signpost OR hosting buddy OR Windy skit
   if (!anim.isSleeping) {
     if (d.visit_state === "away") {
-      drawVisitSignpost(78, 178, pal, d, anim, false);
+      drawVisitSignpost(64, 178, pal, d, anim, false);
     } else if (d.visit_state === "hosting") {
       drawSproutAwake(56, 172, pal, anim, d, false);
       const vPal = PALETTES[d.peer_theme] || PALETTES.classic;
       const vAcc = resolveActiveAccessory(d.peer_acc || "none", new Date().getFullYear(), d.month || 1, d.day || 1);
       drawSproutVisitor(126, 182, vPal, vAcc, anim, false);
+      drawVisitorNamePill(126, 226, d.peer_name, vPal);
       if (Math.sin(anim.tSec * 1.4) > -0.2) {
         drawHeart(92, 128 + Math.trunc(Math.sin(anim.tSec * 2.8) * 6.0), 4, pal.heartColor);
       }
@@ -2583,8 +2675,11 @@ function drawClockScene(d, pal, anim, nowMs, nowDate) {
     }
   }
 
-  // Top name header
-  cDraw.drawText(d.name || "Sprout", 120, 22, pal.clockSubtext, 13, "600", "center", "middle");
+  // Top name header (shows both buddies while hosting)
+  const clockHdr = (d.visit_state === "hosting" && d.peer_name)
+    ? formatHostingHeader(d.name, d.peer_name)
+    : (d.name || "Sprout");
+  cDraw.drawText(clockHdr, 120, 22, pal.clockSubtext, 13, "600", "center", "middle");
 
   // Big readable Time display
   let dispH = d.time_valid ? d.hour : nowDate.getHours();
@@ -2729,7 +2824,10 @@ function drawPotionJar(cx, baseY, label, pct, liqCol, liqHi, tSec, phaseIdx) {
 
 function drawPotionsScene(d, pal, anim, nowMs) {
   drawGradientBg([36, 30, 32], [24, 20, 22], SCREEN_H);
-  cDraw.drawText("PC Potions", 120, 22, pal.clockSubtext, 13, "600", "center", "middle");
+  const potHdr = (d.visit_state === "hosting" && d.peer_name)
+    ? formatHostingHeader(d.name, d.peer_name)
+    : "PC Potions";
+  cDraw.drawText(potHdr, 120, 22, pal.clockSubtext, 13, "600", "center", "middle");
   for (let i = 0; i < 6; i++) {
     const fx = 18 + i * 40 + Math.trunc(Math.sin(anim.tSec * 1.1 + i) * 7.0);
     const fy = 38 + (i % 2) * 18 + Math.trunc(Math.cos(anim.tSec * 1.3 + i) * 4.0);
@@ -2815,7 +2913,7 @@ const _OFFLINE_SAFE_METHODS = new Set([
   "set_windows_notifications", "set_now_playing_enabled", "set_on_air_enabled",
   "set_game_quiet_enabled", "set_birthday", "set_countdown", "save_outfit", "apply_outfit", "delete_outfit",
   "set_start_with_windows", "set_auto_update_enabled",
-  "scan_cubes", "start_pairing", "confirm_pairing", "cancel_pairing",
+  "scan_cubes", "refresh_neighbors", "start_pairing", "confirm_pairing", "cancel_pairing",
   "unpair_cube", "usb_reset_pairing", "ota_update_legacy",
   "set_manual_ip", "check_updates", "install_app_update", "refresh_usb_ports",
   "flash_cube_first_time", "ota_update_firmware", "scan_wifi", "lookup_and_set_location",
@@ -2863,6 +2961,9 @@ function wireEvents() {
       document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
       btn.classList.add("active");
       document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+      if (btn.dataset.tab === "buddies") {
+        apiCall("refresh_neighbors");
+      }
     });
   });
 
@@ -3000,6 +3101,8 @@ function wireEvents() {
   document.getElementById("btnSaveCountdown").addEventListener("click", async () => {
     const lbl = document.getElementById("inpCountdownLabel").value.trim();
     const dt = document.getElementById("inpCountdownDate").value;
+    _countdownDirty = false;
+    _lastCountdownSig = "";
     await apiCall("set_countdown", lbl, dt);
     showToast(lbl && dt ? `Countdown saved for ${lbl}!` : "Countdown cleared");
   });
@@ -3007,37 +3110,66 @@ function wireEvents() {
   document.getElementById("btnClearCountdown").addEventListener("click", async () => {
     document.getElementById("inpCountdownLabel").value = "";
     document.getElementById("inpCountdownDate").value = "";
+    _countdownDirty = false;
+    _lastCountdownSig = "";
     await apiCall("set_countdown", "", "");
     showToast("Countdown cleared");
   });
+
+  document.getElementById("inpCountdownLabel").addEventListener("input", () => { _countdownDirty = true; });
+  document.getElementById("inpCountdownDate").addEventListener("input", () => { _countdownDirty = true; });
+  document.getElementById("inpCountdownDate").addEventListener("change", () => { _countdownDirty = true; });
 
   document.getElementById("chkGameQuiet").addEventListener("change", (e) => {
     apiCall("set_game_quiet_enabled", e.target.checked);
   });
 
+  document.getElementById("inpPetName").addEventListener("input", () => { _petNameDirty = true; });
   document.getElementById("btnSavePetName").addEventListener("click", async () => {
     const name = document.getElementById("inpPetName").value.trim() || "Sprout";
+    _petNameDirty = false;
+    _lastPetNameSig = "";
     await apiCall("set_pet_name", name);
     showToast(`Renamed to ${name}!`);
   });
 
   document.getElementById("btnSaveBirthday").addEventListener("click", async () => {
     const mo = Number(document.getElementById("selBdayMonth").value || 0);
-    const dy = Number(document.getElementById("inpBdayDay").value || 0);
+    const bdyEl = document.getElementById("inpBdayDay");
+    let dy = 0;
+    if (mo > 0) {
+      const maxDay = maxDaysForMonth(mo);
+      const rawDy = bdyEl.value.trim();
+      const parsed = /^\d+$/.test(rawDy) ? Number(rawDy) : NaN;
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > maxDay) {
+        showToast(`Please enter a valid day (1-${maxDay}).`);
+        bdyEl.focus();
+        return;
+      }
+      dy = parsed;
+    }
     const res = await apiCall("set_birthday", mo, dy);
-    const saved = res && res.settings ? String(res.settings.birthday_mmdd || "") : "";
-    if (saved) {
-      showToast("Birthday magic saved!");
-    } else if (mo > 0 && dy > 0) {
-      showToast("That date isn't valid for the selected month.");
-    } else {
+    if (res && res.birthday_saved === false) {
+      showToast(res.birthday_error || "Please enter a valid day for that month.");
+      return;
+    }
+    _bdayDirty = false;
+    _lastBdaySig = "";
+    renderControls();
+    if (mo === 0 || (res && res.birthday_cleared)) {
       showToast("Birthday magic turned off");
+    } else {
+      showToast("Birthday magic saved!");
     }
   });
 
+  document.getElementById("selDoubleTap").addEventListener("change", () => { _gesturesDirty = true; });
+  document.getElementById("selLongPress").addEventListener("change", () => { _gesturesDirty = true; });
   document.getElementById("btnSaveGestures").addEventListener("click", async () => {
     const dt = Number(document.getElementById("selDoubleTap").value || 0);
     const lp = Number(document.getElementById("selLongPress").value || 0);
+    _gesturesDirty = false;
+    _lastGesturesSig = "";
     await apiCall("set_gestures", dt, lp);
     showToast("Top button gestures saved!");
   });
@@ -3078,20 +3210,32 @@ function wireEvents() {
     });
   });
 
-  // Birthday month/day smart bounds UX
+  // Birthday month/day smart bounds UX (never clobbers partial typing)
   document.getElementById("selBdayMonth").addEventListener("change", (e) => {
+    _bdayDirty = true;
     const mo = Number(e.target.value || 0);
     const dayEl = document.getElementById("inpBdayDay");
     if (mo === 0) {
-      dayEl.value = "0";
+      dayEl.value = "";
+      dayEl.disabled = true;
+      dayEl.max = "31";
       return;
     }
-    const maxDay = mo === 2 ? 29 : ([4, 6, 9, 11].includes(mo) ? 30 : 31);
+    const maxDay = maxDaysForMonth(mo);
+    dayEl.disabled = false;
     dayEl.max = String(maxDay);
-    const curDay = Number(dayEl.value || 0);
-    if (curDay < 1) dayEl.value = "1";
-    else if (curDay > maxDay) dayEl.value = String(maxDay);
+    const raw = dayEl.value.trim();
+    const curDay = /^\d+$/.test(raw) ? Number(raw) : 0;
+    if (curDay < 1) {
+      dayEl.value = "1";
+    } else if (curDay > maxDay) {
+      dayEl.value = String(maxDay);
+    }
+    dayEl.focus();
+    dayEl.select();
   });
+  document.getElementById("inpBdayDay").addEventListener("input", () => { _bdayDirty = true; });
+  document.getElementById("inpBdayDay").addEventListener("change", () => { _bdayDirty = true; });
 
   // Enter-key shortcuts on text inputs
   const bindEnter = (inputId, btnId) => {
@@ -3103,6 +3247,7 @@ function wireEvents() {
     });
   };
   bindEnter("inpPetName", "btnSavePetName");
+  bindEnter("inpBdayDay", "btnSaveBirthday");
   bindEnter("inpOutfitName", "btnSaveOutfit");
   bindEnter("inpRemText", "btnAddReminder");
   bindEnter("inpCity", "btnSetCity");
@@ -3252,6 +3397,7 @@ function wireEvents() {
 
   // Brightness sliders
   const sendBright = () => {
+    _lastBrightInputMs = performance.now();
     const b = Number(document.getElementById("rngBright").value);
     const n = Number(document.getElementById("rngNightDim").value);
     document.getElementById("lblBright").textContent = `${b}%`;
@@ -3263,7 +3409,13 @@ function wireEvents() {
   document.getElementById("rngNightDim").addEventListener("input", sendBright);
 
   // Schedule
+  document.getElementById("inpWakeTime").addEventListener("input", () => { _scheduleDirty = true; });
+  document.getElementById("inpWakeTime").addEventListener("change", () => { _scheduleDirty = true; });
+  document.getElementById("inpSleepTime").addEventListener("input", () => { _scheduleDirty = true; });
+  document.getElementById("inpSleepTime").addEventListener("change", () => { _scheduleDirty = true; });
   document.getElementById("btnSaveSchedule").addEventListener("click", async () => {
+    _scheduleDirty = false;
+    _lastScheduleSig = "";
     await apiCall(
       "set_schedule",
       timeInputToMins(document.getElementById("inpWakeTime").value),
