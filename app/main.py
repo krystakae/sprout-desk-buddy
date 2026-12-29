@@ -77,6 +77,7 @@ def main() -> None:
         return
     _mutex_handle, _show_event_handle = _handles
     start_minimized = "--minimized" in sys.argv
+    exit_on_close = "--exit-on-close" in sys.argv
     api = SproutApi()
     window_ref: list[webview.Window] = []
     window_visible = {"flag": not start_minimized}
@@ -210,7 +211,7 @@ def main() -> None:
     window_ref.append(window)
 
     def on_closing() -> bool:
-        if not quitting["flag"] and api.minimize_to_tray:
+        if not quitting["flag"] and api.minimize_to_tray and not exit_on_close:
             window_visible["flag"] = False
             api.set_ui_visible(False)
 

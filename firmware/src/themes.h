@@ -178,6 +178,52 @@ inline const ThemePalette& getThemePalette(ThemeId id) {
     return palettes[idx];
 }
 
+struct CharacterCoat {
+    uint16_t furMain;
+    uint16_t furShadow;
+    uint16_t belly;
+    uint16_t accentDark;
+    uint16_t earInner;
+};
+
+// Subtle themed coat variants for Woodland Bunny (keeps cozy natural fur feel)
+inline const CharacterCoat& getBunnyCoat(ThemeId id) {
+    static const CharacterCoat coats[5] = {
+        // 0: Classic warm cream bunny
+        { rgb565(248, 240, 224), rgb565(218, 204, 184), rgb565(255, 250, 242), rgb565(132, 108, 92),  rgb565(244, 174, 182) },
+        // 1: Sakura strawberry-cream bunny
+        { rgb565(252, 236, 238), rgb565(228, 200, 208), rgb565(255, 248, 250), rgb565(146, 104, 118), rgb565(248, 162, 188) },
+        // 2: Sage warm oatmeal bunny
+        { rgb565(238, 232, 214), rgb565(204, 198, 174), rgb565(250, 246, 234), rgb565(112, 114, 94),  rgb565(236, 178, 170) },
+        // 3: Autumn toasted cinnamon bunny
+        { rgb565(224, 188, 154), rgb565(186, 146, 112), rgb565(248, 234, 214), rgb565(116, 76, 52),   rgb565(238, 164, 152) },
+        // 4: Lavender moonlight-cream bunny
+        { rgb565(242, 236, 248), rgb565(208, 198, 224), rgb565(252, 248, 255), rgb565(118, 102, 144), rgb565(234, 168, 210) }
+    };
+    uint8_t idx = static_cast<uint8_t>(id);
+    if (idx >= 5) idx = 0;
+    return coats[idx];
+}
+
+// Subtle themed coat variants for Woodland Raccoon (classic bandit mask + striped tail)
+inline const CharacterCoat& getRaccoonCoat(ThemeId id) {
+    static const CharacterCoat coats[5] = {
+        // 0: Classic silver-gray raccoon
+        { rgb565(166, 168, 176), rgb565(126, 128, 138), rgb565(234, 230, 222), rgb565(64, 62, 70),    rgb565(216, 176, 174) },
+        // 1: Sakura rosy dusty-gray raccoon
+        { rgb565(182, 166, 176), rgb565(142, 124, 138), rgb565(244, 234, 236), rgb565(82, 62, 76),    rgb565(238, 174, 190) },
+        // 2: Sage mossy woodland-gray raccoon
+        { rgb565(156, 166, 156), rgb565(118, 128, 118), rgb565(232, 234, 220), rgb565(56, 66, 58),    rgb565(214, 182, 170) },
+        // 3: Autumn warm cocoa raccoon
+        { rgb565(168, 138, 116), rgb565(132, 104, 84),  rgb565(240, 224, 202), rgb565(74, 52, 40),    rgb565(222, 166, 148) },
+        // 4: Lavender twilight slate-violet raccoon
+        { rgb565(160, 156, 184), rgb565(122, 116, 148), rgb565(236, 232, 246), rgb565(62, 54, 84),    rgb565(224, 170, 206) }
+    };
+    uint8_t idx = static_cast<uint8_t>(id);
+    if (idx >= 5) idx = 0;
+    return coats[idx];
+}
+
 // Linear interpolation between two RGB565 colors (t in 0..255)
 inline uint16_t lerp565(uint16_t c1, uint16_t c2, uint8_t t) {
     uint16_t r1 = (c1 >> 11) & 0x1F, g1 = (c1 >> 5) & 0x3F, b1 = c1 & 0x1F;

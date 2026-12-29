@@ -18,19 +18,20 @@
 
 ## ✨ Say Hewwo to Sprout!
 
-**Sprout** is an adorable, super chill cottagecore mushroom sprite who lives right in front of a **tiny mossy log cottage** on a 1.54" mini cube! Paired with our cute Windows helper app, Sprout connects right over **USB-C** *or* your **home Wi-Fi** so they can sit wherever makes your desk extra cozy. UwU
+**Sprout** is an adorable, super chill cottagecore desk buddy (pick **Sprout the Mushroom**, **Woodland Bunny**, or **Woodland Raccoon**, each with their own cozy custom home!) on a 1.54" mini cube! Paired with our cute Windows helper app, your buddy connects right over **USB-C** *or* your **home Wi-Fi** so they can sit wherever makes your desk extra cozy. UwU
 
 ### 🌸 What Sprout Can Do
 
 | Cute Feature | Cozy Little Details |
 | :--- | :--- |
+| 🐾 **3 Chooseable Desk Buddies!** | Pick **Sprout (Mushroom)**, **Woodland Bunny** (tall wiggling ears & cotton tail), or **Woodland Raccoon** (bandit eye mask & swishing striped tail)! All 3 are unlocked right away, share your pat count & friendship level, and fit every hat, scarf, weather prop, and On Air headset! |
+| 🏡 **3 Custom Cozy Homes** | Each character lives in their own hand-drawn home: **Sprout's mossy log cottage**, **Bunny's flower-topped burrow hill** (with a little carrot sprout!), and **Raccoon's hollow tree-stump den** (with shelf mushrooms & acorns!). At bedtime, your buddy tucks into their candlelit doorway under a leaf blanket with floaty `z Z` bubbles! |
 | 🔒 **Private 6-Digit PIN Pairing** | Have more than one Sprout cube on the same Wi-Fi? No more mix-ups! Every cube has its own special ID and links 1-to-1 with just *your* computer using a cute 6-digit code right on the cube screen. Nobody else's PC can hijack your buddy! Need to move them? Unpair anytime in the app, hold the top pad for 8 seconds, or reset over USB (your pats and Wi-Fi stay totally safe!). |
-| 🍄 **Buddy Visits & Playdates!** | Got two or more Sprouts on your home Wi-Fi? Send your mushroom fren over for a playdate, or let them surprise-visit each other when both are awake and relaxing (even with your PCs turned off!). Your screen puts up a teeny wooden `"Visiting <Name>!"` sign while your Sprout hops right onto your friend's screen wearing their *real* cap color and hat! Petting the cube sends hearts and bonus pats to both buddies, plus you can toss surprise strawberries and sweet little wave notes anytime. ( ^ o ^ ) |
-| 🏡 **Living Mossy Log Cottage** | The sky gently shifts through sleepy mornings, sunny afternoons, peachy sunsets, and sparkly firefly nights. At bedtime, Sprout tucks into the candlelit log doorway under a leaf blanket with floaty `z Z` bubbles and soft night-dimming! |
-| 🍵 **Cozy Idle Life & Forest Frens** | When Sprout is calm and awake, they might sip a warm mug of tea, read a wee storybook, or water wildflowers. Keep an eye out for a fluttering butterfly, doorstep snail, rooftop robin, or wishing shooting star! |
-| 🎄 **Holidays & Birthday Party** | Twinkly fairy lights in December, spring sakura petals (Mar-Apr), swirling autumn leaves (Oct), New Year's fireworks, and a party hat with a candlelit birthday cake slice on your special day! |
-| 🎨 **5 Cap Colors, Hats & Outfits** | Pick **Classic Red**, **Sakura Pink**, **Sage Moss**, **Autumn Amber**, or **Lavender Mist**, add **Seasonal** / **Daily Surprise** / manual hats, give your buddy a **Custom Name**, and save 1-click **Outfit Presets**! |
-| 🍓 **Berry Treats & Surprises** | Toss Sprout a yummy wild strawberry for **4 rotating surprises**: **Berry Glow** sparkles, a **Mini Baby Sprout** buddy, **Rainbow & Butterflies**, and silly **Sugar Zoomies**! |
+| 🍄 **Buddy Visits & Playdates!** | Got two or more Sprouts on your home Wi-Fi? Send your buddy over for a playdate, or let them surprise-visit each other when both are awake and relaxing (even with your PCs turned off!). Your screen puts up a teeny wooden `"Visiting <Name>!"` sign while your friend hops right onto the screen as their *real* character, coat color, and hat! Petting the cube sends hearts and bonus pats to both buddies, plus you can toss surprise treats and sweet little wave notes anytime. ( ^ o ^ ) |
+| 🍵 **Cozy Idle Life & Forest Frens** | When your buddy is calm and awake, they might sip a warm mug of tea, read a wee storybook, or water wildflowers. Keep an eye out for a fluttering butterfly, doorstep snail, rooftop robin, or wishing shooting star! |
+| 🎄 **Holidays & Birthday Party** | Twinkly fairy lights in December, spring sakura petals (Mar-Apr), swirling autumn leaves (Oct), New Year's fireworks, a hidden **Easter basket & painted eggs** outfit for Bunny every Easter, and a party hat with a candlelit birthday cake slice on your special day! |
+| 🎨 **5 Themed Colors, Hats & Outfits** | Pick **Classic**, **Sakura Pink**, **Sage Moss**, **Autumn Amber**, or **Lavender Mist** (recoloring Sprout's cap and gently shifting Bunny & Raccoon coats!), add **Seasonal** / **Daily Surprise** / manual hats, give your buddy a **Custom Name**, and save 1-click **Outfit Presets** (including character + theme + hat + view)! |
+| 🍓 **Tailored Treats & Surprises** | Toss your buddy a yummy treat (wild strawberry for Sprout, orange carrot for Bunny, chocolate-chip cookie for Raccoon) for **4 to 5 rotating surprises**: **Treat Glow** sparkles, a **Mini Baby Buddy** (matching your character!), **Rainbow & Butterflies**, silly **Sugar Zoomies**, plus hidden 5th specials (**Carrot Avalanche** for Bunny and **Trashcan Apple-Core Dive** for Raccoon)! |
 | 💖 **Friendship Levels** | Every head pat builds your friendship (`Lv.1` to `Lv.5`), unlocking the shiny **Golden Crown** at 100 pats and **Rainbow Sparkle Hearts** at 500 pats! |
 | 🌦 **Live Weather & Storm Alerts** | Free **Open-Meteo** + official US **National Weather Service** alerts with zero keys! Sunglasses on hot sunny days, a leaf umbrella in the rain, a snuggly knit scarf when chilly, **lightning** in storms, a **swirly tornado funnel** during warnings, and a **goofy fly-away & waddle-back** skit when it's super windy! |
 | 🎙 **"On Air" Call Mode** | Spots when your mic or webcam is active (**Discord**, **Zoom**, **Teams**, **Slack**, **Webex**, **OBS**) and pops a tiny **headset & boom mic** onto Sprout with a pulsing `ON AIR` pill on Clock view! |
@@ -90,8 +91,8 @@ python -m venv .venv
 # 2. Build firmware + PyInstaller app bundle + NSIS SproutSetup.exe installer + install silently
 .\scripts\build_release.ps1 -Install
 
-# 3. Publish a new GitHub Release (builds everything, tags, pushes & uploads SproutSetup.exe + firmware bins)
-.\scripts\publish_release.ps1 -Version "1.3.0" -Notes "Proper Windows installer, silent auto-updates, birthday magic fix, and buddy nickname tags!"
+# 3. Publish a new GitHub Release (uses +0.0.1 patch versions by default, uploads SproutSetup.exe + firmware bins)
+.\scripts\publish_release.ps1 -Version "1.3.1" -Notes "Add Woodland Bunny and Woodland Raccoon characters with custom homes, themed coats, tailored treats, and Buddy Visit support!"
 ```
 
 ---

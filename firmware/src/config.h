@@ -13,7 +13,7 @@
 #define TOUCH_PIN 32
 #endif
 
-#define FW_VERSION "1.3.0"
+#define FW_VERSION "1.3.1"
 #define DEVICE_HOSTNAME "sprout"
 #define SCREEN_W 240
 #define SCREEN_H 240
@@ -36,6 +36,12 @@ enum class ThemeId : uint8_t {
     Sage = 2,
     Autumn = 3,
     Lavender = 4
+};
+
+enum class CharacterId : uint8_t {
+    Sprout = 0,
+    Bunny = 1,
+    Raccoon = 2
 };
 
 enum class WeatherKind : uint8_t {
@@ -110,6 +116,7 @@ struct PeerInfo {
     char ip[20] = "";
     char fw[12] = "";
     ThemeId theme = ThemeId::Classic;
+    CharacterId character = CharacterId::Sprout;
     AccessoryPref acc = AccessoryPref::None;
     bool visitsEnabled = true;
     bool busy = false;
@@ -121,6 +128,7 @@ struct SproutConfig {
     char name[20] = "Sprout";
     ScreenMode mode = ScreenMode::Pet;
     ThemeId theme = ThemeId::Classic;
+    CharacterId character = CharacterId::Sprout;
     uint8_t brightness = 80;       // 10..100
     uint8_t nightDim = 22;         // 5..60
     uint8_t rotation = 0;          // 0..3 (0, 90, 180, 270 deg)
@@ -253,6 +261,7 @@ struct SproutRuntime {
     char peerName[20] = "";
     char peerIp[20] = "";
     ThemeId peerTheme = ThemeId::Classic;
+    CharacterId peerCharacter = CharacterId::Sprout;
     AccessoryPref peerAcc = AccessoryPref::None;
     uint16_t visitSharedPats = 0;
     unsigned long lastVisitEndMs = 0;
@@ -284,6 +293,21 @@ inline const char* themeToName(ThemeId t) {
         case ThemeId::Autumn: return "autumn";
         case ThemeId::Lavender: return "lavender";
         default: return "classic";
+    }
+}
+
+inline CharacterId characterFromName(const char* s) {
+    if (!s) return CharacterId::Sprout;
+    if (strcasecmp(s, "bunny") == 0 || strcasecmp(s, "rabbit") == 0) return CharacterId::Bunny;
+    if (strcasecmp(s, "raccoon") == 0) return CharacterId::Raccoon;
+    return CharacterId::Sprout;
+}
+
+inline const char* characterToName(CharacterId c) {
+    switch (c) {
+        case CharacterId::Bunny: return "bunny";
+        case CharacterId::Raccoon: return "raccoon";
+        default: return "sprout";
     }
 }
 
@@ -451,4 +475,28 @@ inline AccessoryPref resolveActiveAccessory(AccessoryPref pref, int year, int mo
         return kPool[seed % 5];
     }
     return pref;
+}
+
+// Meeus/Jones/Butcher Gregorian Easter date computation
+inline void computeEasterDate(int year, int& outMonth, int& outDay) {
+    int a = year % 19;
+    int b = year / 100;
+    int c = year % 100;
+    int d = b / 4;
+    int e = b % 4;
+    int f = (b + 8) / 25;
+    int g = (b - f + 1) / 3;
+    int h = (19 * a + b - d - g + 15) % 30;
+    int i = c / 4;
+    int k = c % 4;
+    int l = (32 + 2 * e + 2 * i - h - k) % 7;
+    int m = (a + 11 * h + 22 * l) / 451;
+    outMonth = (h + l - 7 * m + 114) / 31;
+    outDay = ((h + l - 7 * m + 114) % 31) + 1;
+}
+
+inline bool isEasterDay(int year, int month, int day) {
+    int em = 0, ed = 0;
+    computeEasterDate(year, em, ed);
+    return (month == em && day == ed);
 }

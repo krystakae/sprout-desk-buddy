@@ -122,6 +122,7 @@ public:
         MDNS.addServiceTxt("sprout", "tcp", "name", (const char*)_cfg->name);
         MDNS.addServiceTxt("sprout", "tcp", "fw", FW_VERSION);
         MDNS.addServiceTxt("sprout", "tcp", "theme", themeToName(_cfg->theme));
+        MDNS.addServiceTxt("sprout", "tcp", "char", characterToName(_cfg->character));
         MDNS.addServiceTxt("sprout", "tcp", "acc", accessoryToName(_cfg->accessory));
         MDNS.addServiceTxt("sprout", "tcp", "paired", _cfg->pairToken[0] != '\0' ? "1" : "0");
         MDNS.addServiceTxt("sprout", "tcp", "visits", _cfg->visitsEnabled ? "1" : "0");
@@ -172,6 +173,7 @@ public:
             p.fw[sizeof(p.fw) - 1] = '\0';
 
             p.theme = themeFromName(MDNS.txt(i, "theme").c_str());
+            p.character = characterFromName(MDNS.txt(i, "char").c_str());
             p.acc = accessoryFromName(MDNS.txt(i, "acc").c_str());
             p.visitsEnabled = (MDNS.txt(i, "visits") != "0");
             p.busy = (MDNS.txt(i, "busy") == "1");
@@ -216,6 +218,8 @@ public:
         }
         const char* th = doc["theme"] | "";
         if (th[0] != '\0') p.theme = themeFromName(th);
+        const char* ch = doc["character"] | "";
+        if (ch[0] != '\0') p.character = characterFromName(ch);
         const char* ac = doc["accessory"] | "";
         if (ac[0] != '\0') p.acc = accessoryFromName(ac);
         if (doc["visits_enabled"].is<bool>()) p.visitsEnabled = doc["visits_enabled"].as<bool>();

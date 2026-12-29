@@ -62,6 +62,7 @@ class _MdnsListener(ServiceListener):
                 "name": props.get("name") or "Sprout",
                 "fw": props.get("fw") or "",
                 "theme": props.get("theme") or "classic",
+                "character": props.get("char") or "sprout",
                 "accessory": props.get("acc") or "none",
                 "paired": props.get("paired") == "1",
                 "visits_enabled": props.get("visits", "1") != "0",
@@ -239,6 +240,7 @@ class SproutTransport:
                 if (
                     merged.get("name") != cached.get("name")
                     or merged.get("theme") != cached.get("theme")
+                    or merged.get("character") != cached.get("character")
                     or merged.get("accessory") != cached.get("accessory")
                     or merged.get("busy") != cached.get("busy")
                     or merged.get("visits_enabled") != cached.get("visits_enabled")
@@ -430,6 +432,7 @@ class SproutTransport:
                             "name": active_status.get("name") or "Sprout",
                             "fw": active_status.get("fw") or "",
                             "theme": active_status.get("theme") or "classic",
+                            "character": active_status.get("character") or "sprout",
                             "accessory": active_status.get("accessory") or "none",
                             "paired": bool(active_status.get("paired")),
                             "visits_enabled": bool(active_status.get("visits_enabled", True)),
@@ -453,8 +456,9 @@ class SproutTransport:
                         "device_id": did,
                         "name": pong.get("name") or "Sprout",
                         "fw": pong.get("fw") or "",
-                        "theme": "classic",
-                        "accessory": "none",
+                        "theme": pong.get("theme") or "classic",
+                        "character": pong.get("character") or "sprout",
+                        "accessory": pong.get("accessory") or "none",
                         "paired": bool(pong.get("paired", False)),
                         "visits_enabled": bool(pong.get("visits_enabled", True)),
                         "busy": False,
@@ -534,6 +538,7 @@ class SproutTransport:
                         "name": data.get("name") or "Sprout",
                         "fw": data.get("fw") or "",
                         "theme": data.get("theme") or "classic",
+                        "character": data.get("character") or "sprout",
                         "accessory": data.get("accessory") or "none",
                         "paired": bool(data.get("paired", False)),
                         "visits_enabled": bool(data.get("visits_enabled", True)),
@@ -561,6 +566,7 @@ class SproutTransport:
                         "name": data.get("name") or "Sprout (Legacy)",
                         "fw": data.get("fw") or "1.1.x",
                         "theme": data.get("theme") or "classic",
+                        "character": data.get("character") or "sprout",
                         "accessory": data.get("accessory") or "none",
                         "paired": False,
                         "visits_enabled": False,

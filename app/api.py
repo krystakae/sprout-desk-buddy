@@ -1026,6 +1026,13 @@ class SproutApi:
         self.transport.send_command({"cmd": "set_theme", "theme": theme})
         return self.get_state()
 
+    def set_character(self, character: str) -> dict[str, Any]:
+        clean = str(character or "sprout").strip().lower()
+        if clean not in ("sprout", "bunny", "raccoon"):
+            clean = "sprout"
+        self.transport.send_command({"cmd": "set_character", "character": clean})
+        return self.get_state()
+
     def set_mood(self, mood: str) -> dict[str, Any]:
         self.transport.send_command({"cmd": "set_mood", "mood": mood})
         return self.get_state()
@@ -1434,6 +1441,7 @@ class SproutApi:
         outfit = {
             "id": uuid.uuid4().hex[:8],
             "name": clean,
+            "character": str(st.get("character") or "sprout"),
             "theme": str(st.get("theme") or "classic"),
             "accessory": acc,
             "mode": str(st.get("mode") or "pet"),
@@ -1454,12 +1462,15 @@ class SproutApi:
                     break
         if target:
             mode = str(target.get("mode") or "pet")
-            self.transport.send_command({
+            payload: dict[str, Any] = {
                 "cmd": "apply_outfit",
                 "theme": target.get("theme", "classic"),
                 "accessory": target.get("accessory", "seasonal"),
                 "mode": mode,
-            })
+            }
+            if target.get("character"):
+                payload["character"] = str(target["character"])
+            self.transport.send_command(payload)
             if mode == "potions":
                 self._last_sys_sent = (False, "", -1, -1, -1)
                 self._last_sys_push = 0.0
@@ -1675,28 +1686,58 @@ class SproutApi:
         self._ota_pause.set()
         time.sleep(0.4)
         try:
-            with open(bin_path, "rb") as f:
-                r = requests.post(
-                    f"http://{host}/api/ota",
-                    files={"firmware": ("firmware.bin", f, "application/octet-stream")},
-                    headers=headers,
-                    timeout=(5, 50),
-                )
-            if r.status_code != 200:
-                log.warning("OTA HTTP error (%s): %s %s", host, r.status_code, r.text)
-                return {"ok": False, "error": f"Cube returned HTTP {r.status_code}: {r.text}"}
-            for _ in range(15):
-                time.sleep(1.0)
+            upload_ok = False
+            for attempt in range(1, 3):
                 try:
-                    chk = requests.get(
-                        f"http://{host}/api/info",
-                        headers={"Connection": "close"},
-                        timeout=2.0,
-                    )
-                    if chk.status_code == 200:
+                    with open(bin_path, "rb") as f:
+                        r = requests.post(
+                            f"http://{host}/api/ota",
+                            files={"firmware": ("firmware.bin", f, "application/octet-stream")},
+                            headers=headers,
+                            timeout=(5, 50),
+                        )
+                    if r.status_code != 200:
+                        log.warning("OTA HTTP error (%s): %s %s", host, r.status_code, r.text)
+                        return {"ok": False, "error": f"Cube returned HTTP {r.status_code}: {r.text}"}
+                    upload_ok = True
+                    break
+                except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
+                    log.warning("OTA upload attempt %d/2 interrupted (%s): %s", attempt, host, exc)
+                    time.sleep(3.0)
+                    already_updated = False
+                    for _ in range(6):
+                        try:
+                            chk = requests.get(
+                                f"http://{host}/api/info",
+                                headers={"Connection": "close"},
+                                timeout=2.0,
+                            )
+                            if chk.status_code == 200 and str(chk.json().get("fw") or "") == str(target_ver):
+                                already_updated = True
+                                break
+                        except Exception:
+                            pass
+                        time.sleep(1.5)
+                    if already_updated:
+                        log.info("Cube already rebooted onto target v%s after dropped reply", target_ver)
+                        upload_ok = True
                         break
-                except Exception:
-                    pass
+                    if attempt == 2:
+                        raise
+                    time.sleep(1.0)
+            if upload_ok:
+                for _ in range(15):
+                    time.sleep(1.0)
+                    try:
+                        chk = requests.get(
+                            f"http://{host}/api/info",
+                            headers={"Connection": "close"},
+                            timeout=2.0,
+                        )
+                        if chk.status_code == 200:
+                            break
+                    except Exception:
+                        pass
             self.transport.poll_events_and_status()
             state = self.get_state()
             state["ok"] = True

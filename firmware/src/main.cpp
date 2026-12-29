@@ -108,6 +108,8 @@ void loadConfig() {
     cfg.name[sizeof(cfg.name) - 1] = '\0';
     cfg.mode = (ScreenMode)prefs.getUChar("mode", 0);
     cfg.theme = (ThemeId)prefs.getUChar("theme", 0);
+    uint8_t charVal = prefs.getUChar("char", 0);
+    cfg.character = (charVal < 3) ? (CharacterId)charVal : CharacterId::Sprout;
     cfg.brightness = prefs.getUChar("bright", 80);
     cfg.nightDim = prefs.getUChar("ndim", 22);
     cfg.rotation = prefs.getUChar("rot", 0) % 4;
@@ -152,6 +154,7 @@ void saveConfig() {
     prefs.putString("name", cfg.name);
     prefs.putUChar("mode", (uint8_t)cfg.mode);
     prefs.putUChar("theme", (uint8_t)cfg.theme);
+    prefs.putUChar("char", (uint8_t)cfg.character);
     prefs.putUChar("bright", cfg.brightness);
     prefs.putUChar("ndim", cfg.nightDim);
     prefs.putUChar("rot", cfg.rotation);
@@ -251,6 +254,7 @@ String buildPublicInfoJson() {
     doc["hostname"] = String(rt.hostname) + ".local";
     doc["ip"] = rt.ipStr;
     doc["theme"] = themeToName(cfg.theme);
+    doc["character"] = characterToName(cfg.character);
     doc["accessory"] = accessoryToName(cfg.accessory);
     doc["paired"] = isPaired();
     doc["pairing_active"] = rt.pairingActive;
@@ -279,6 +283,7 @@ String buildStatusJson() {
     doc["peer_id"] = rt.peerId;
     doc["peer_name"] = rt.peerName;
     doc["peer_theme"] = themeToName(rt.peerTheme);
+    doc["peer_character"] = characterToName(rt.peerCharacter);
     doc["peer_acc"] = accessoryToName(rt.peerAcc);
     uint32_t visitRemSec = 0;
     if (rt.visitState != VisitState::Home && isSpanActive(now, rt.visitStartMs, rt.visitDurMs)) {
@@ -294,6 +299,7 @@ String buildStatusJson() {
         po["ip"] = p.ip;
         po["fw"] = p.fw;
         po["theme"] = themeToName(p.theme);
+        po["character"] = characterToName(p.character);
         po["acc"] = accessoryToName(p.acc);
         po["visits_enabled"] = p.visitsEnabled;
         po["busy"] = p.busy;
@@ -302,6 +308,7 @@ String buildStatusJson() {
 
     doc["mode"] = modeToStr(cfg.mode);
     doc["theme"] = themeToName(cfg.theme);
+    doc["character"] = characterToName(cfg.character);
     doc["mood"] = moodToName(rt.moodOverride);
     doc["time_preview"] = timeOverrideToName(rt.timeOverride);
     doc["accessory"] = accessoryToName(cfg.accessory);
@@ -348,6 +355,7 @@ String buildStatusJson() {
     doc["weekday"] = rt.weekday;
     doc["month"] = rt.month;
     doc["day"] = rt.day;
+    doc["year"] = rt.year;
     bool bubbleActive = (rt.bubbleText[0] != '\0') && isSpanActive(now, rt.bubbleStartMs, rt.bubbleDurMs);
     doc["bubble_active"] = bubbleActive;
     doc["bubble_kind"] = bubbleKindToName(rt.bubbleKind);
@@ -358,6 +366,7 @@ String buildStatusJson() {
     doc["treats"] = cfg.treats;
     doc["treat_active"] = treatActive;
     doc["treat_kind"] = treatActive ? rt.treatKind : 0;
+    doc["treat_elapsed_ms"] = treatActive ? (uint32_t)(now - rt.treatStartMs) : 0;
     doc["timer_running"] = rt.timerRunning;
     doc["timer_paused"] = rt.timerPaused;
     doc["timer_rem"] = rt.timerRemSec;
@@ -385,6 +394,7 @@ void clearVisitState() {
     rt.peerId[0] = '\0';
     rt.peerName[0] = '\0';
     rt.peerIp[0] = '\0';
+    rt.peerCharacter = CharacterId::Sprout;
     rt.visitSharedPats = 0;
     rt.lastVisitEndMs = millis();
     net.updateMdnsTxt();
@@ -465,6 +475,7 @@ bool startVisitToPeer(const char* targetId, const char* targetIp, const char* ta
     body["from_id"] = rt.deviceId;
     body["from_name"] = cfg.name;
     body["from_theme"] = themeToName(cfg.theme);
+    body["from_character"] = characterToName(cfg.character);
     body["from_acc"] = accessoryToName(cfg.accessory);
     body["duration_sec"] = clampedDur;
     String payload, reply;
@@ -485,6 +496,7 @@ bool startVisitToPeer(const char* targetId, const char* targetIp, const char* ta
         if (rId[0] != '\0') targetId = rId;
         const char* rTheme = rep["host_theme"] | "";
         if (rTheme[0] != '\0') rt.peerTheme = themeFromName(rTheme);
+        rt.peerCharacter = characterFromName(rep["host_character"] | "sprout");
         const char* rAcc = rep["host_acc"] | "";
         if (rAcc[0] != '\0') rt.peerAcc = accessoryFromName(rAcc);
     }
@@ -581,15 +593,27 @@ bool isScheduledSleepTime() {
     }
 }
 
-void saveQuickPrefs(bool modeChanged, bool themeChanged, bool accChanged) {
-    if (!modeChanged && !themeChanged && !accChanged) return;
+void saveQuickPrefs(bool modeChanged, bool themeChanged, bool accChanged, bool charChanged = false) {
+    if (!modeChanged && !themeChanged && !accChanged && !charChanged) return;
     prefs.begin("sprout", false);
     if (modeChanged) prefs.putUChar("mode", (uint8_t)cfg.mode);
     if (themeChanged) prefs.putUChar("theme", (uint8_t)cfg.theme);
     if (accChanged) prefs.putUChar("acc", (uint8_t)cfg.accessory);
+    if (charChanged) prefs.putUChar("char", (uint8_t)cfg.character);
     prefs.end();
-    if (themeChanged || accChanged) {
+    if (themeChanged || accChanged || charChanged) {
         net.updateMdnsTxt();
+        if (rt.visitState == VisitState::Away && rt.peerIp[0] != '\0') {
+            JsonDocument rbody;
+            rbody["from_id"] = rt.deviceId;
+            rbody["from_name"] = cfg.name;
+            rbody["from_theme"] = themeToName(cfg.theme);
+            rbody["from_character"] = characterToName(cfg.character);
+            rbody["from_acc"] = accessoryToName(cfg.accessory);
+            String rpayload;
+            serializeJson(rbody, rpayload);
+            net.postPeerJson(rt.peerIp, "/api/visit/rename", rpayload);
+        }
     }
 }
 
@@ -806,6 +830,7 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
         strncpy(rt.peerIp, remoteIp.c_str(), sizeof(rt.peerIp) - 1);
         rt.peerIp[sizeof(rt.peerIp) - 1] = '\0';
         rt.peerTheme = themeFromName(doc["from_theme"] | "classic");
+        rt.peerCharacter = characterFromName(doc["from_character"] | "sprout");
         rt.peerAcc = accessoryFromName(doc["from_acc"] | "none");
         rt.visitSharedPats = 0;
 
@@ -822,6 +847,7 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
         rep["host_id"] = rt.deviceId;
         rep["host_name"] = cfg.name;
         rep["host_theme"] = themeToName(cfg.theme);
+        rep["host_character"] = characterToName(cfg.character);
         rep["host_acc"] = accessoryToName(cfg.accessory);
         String out;
         serializeJson(rep, out);
@@ -918,15 +944,18 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
             prefs.begin("sprout", false);
             prefs.putUInt("treats", cfg.treats);
             prefs.end();
-            rt.treatKind = (uint8_t)(((cfg.treats - 1) % 4) + 1);
+            uint8_t treatCount = (cfg.character == CharacterId::Sprout) ? 4 : 5;
+            rt.treatKind = (uint8_t)(((cfg.treats - 1) % treatCount) + 1);
             rt.treatStartMs = now;
-            rt.treatDurMs = 8500UL;
+            rt.treatDurMs = (rt.treatKind == 5) ? 9000UL : 8500UL;
             rt.happyStartMs = now;
             rt.happyDurMs = 4500UL;
             renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
                                    (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 188 : 134, 6);
             char msg[80];
-            snprintf(msg, sizeof(msg), "%s sent a berry!", fromName);
+            if (cfg.character == CharacterId::Bunny) snprintf(msg, sizeof(msg), "%s sent a carrot!", fromName);
+            else if (cfg.character == CharacterId::Raccoon) snprintf(msg, sizeof(msg), "%s sent a cookie!", fromName);
+            else snprintf(msg, sizeof(msg), "%s sent a berry!", fromName);
             showBubble(msg, BubbleKind::Love, 5000UL);
         } else {
             rt.happyStartMs = now;
@@ -955,6 +984,15 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
             if (newName[0] != '\0') {
                 strncpy(rt.peerName, newName, sizeof(rt.peerName) - 1);
                 rt.peerName[sizeof(rt.peerName) - 1] = '\0';
+            }
+            if (doc["from_theme"].is<const char*>()) {
+                rt.peerTheme = themeFromName(doc["from_theme"].as<const char*>());
+            }
+            if (doc["from_character"].is<const char*>()) {
+                rt.peerCharacter = characterFromName(doc["from_character"].as<const char*>());
+            }
+            if (doc["from_acc"].is<const char*>()) {
+                rt.peerAcc = accessoryFromName(doc["from_acc"].as<const char*>());
             }
         }
         httpStatus = 200;
@@ -985,6 +1023,9 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         rep["mac"] = rt.macStr;
         rep["name"] = cfg.name;
         rep["fw"] = FW_VERSION;
+        rep["theme"] = themeToName(cfg.theme);
+        rep["character"] = characterToName(cfg.character);
+        rep["accessory"] = accessoryToName(cfg.accessory);
         rep["wifi"] = rt.wifiConnected;
         rep["ip"] = rt.ipStr;
         rep["hostname"] = String(rt.hostname) + ".local";
@@ -1168,17 +1209,28 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         prefs.begin("sprout", false);
         prefs.putUInt("treats", cfg.treats);
         prefs.end();
-        rt.treatKind = (uint8_t)(((cfg.treats - 1) % 4) + 1);
+        uint8_t treatCount = (cfg.character == CharacterId::Sprout) ? 4 : 5;
+        rt.treatKind = (uint8_t)(((cfg.treats - 1) % treatCount) + 1);
         rt.treatStartMs = now;
-        rt.treatDurMs = 8500UL;
+        rt.treatDurMs = (rt.treatKind == 5) ? 9000UL : 8500UL;
         rt.happyStartMs = now;
         rt.happyDurMs = 4500UL;
         renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
                                (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 188 : 134, 6);
         const char* msg = "Yum! Berry magic!";
-        if (rt.treatKind == 2) msg = "A mini Sprout appeared!";
+        if (cfg.character == CharacterId::Bunny) msg = "Crunch! Carrot magic!";
+        else if (cfg.character == CharacterId::Raccoon) msg = "Yum! Cookie magic!";
+        if (rt.treatKind == 2) {
+            if (cfg.character == CharacterId::Bunny) msg = "A mini Bunny hopped in!";
+            else if (cfg.character == CharacterId::Raccoon) msg = "A mini Raccoon appeared!";
+            else msg = "A mini Sprout appeared!";
+        }
         else if (rt.treatKind == 3) msg = "Rainbow treat magic!";
         else if (rt.treatKind == 4) msg = "Sugar zoomies! Hehe!";
+        else if (rt.treatKind == 5) {
+            if (cfg.character == CharacterId::Bunny) msg = "Carrot avalanche! Hehe!";
+            else if (cfg.character == CharacterId::Raccoon) msg = "Trashcan jackpot! Apple core!";
+        }
         showBubble(msg, BubbleKind::Love, 3500UL);
         return buildStatusJson();
     }
@@ -1275,6 +1327,17 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         return buildStatusJson();
     }
 
+    if (strcmp(cmd, "set_character") == 0) {
+        CharacterId nextChar = characterFromName(doc["character"] | "sprout");
+        if (nextChar != cfg.character) {
+            cfg.character = nextChar;
+            rt.treatDurMs = 0;
+            rt.treatKind = 0;
+            saveQuickPrefs(false, false, false, true);
+        }
+        return buildStatusJson();
+    }
+
     if (strcmp(cmd, "set_mood") == 0) {
         rt.moodOverride = moodFromName(doc["mood"] | "auto");
         if (rt.moodOverride == MoodOverride::Happy) {
@@ -1304,7 +1367,7 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
     }
 
     if (strcmp(cmd, "apply_outfit") == 0) {
-        bool modeChanged = false, themeChanged = false, accChanged = false;
+        bool modeChanged = false, themeChanged = false, accChanged = false, charChanged = false;
         if (doc["mode"].is<const char*>()) {
             const char* m = doc["mode"].as<const char*>();
             ScreenMode nextMode = ScreenMode::Pet;
@@ -1329,7 +1392,16 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
                 accChanged = true;
             }
         }
-        saveQuickPrefs(modeChanged, themeChanged, accChanged);
+        if (doc["character"].is<const char*>()) {
+            CharacterId nextChar = characterFromName(doc["character"].as<const char*>());
+            if (nextChar != cfg.character) {
+                cfg.character = nextChar;
+                rt.treatDurMs = 0;
+                rt.treatKind = 0;
+                charChanged = true;
+            }
+        }
+        saveQuickPrefs(modeChanged, themeChanged, accChanged, charChanged);
         return buildStatusJson();
     }
 

@@ -48,7 +48,7 @@ Set-Content $jsPath $jTxt -NoNewline
 
 # Commit, tag, push & create GitHub Release
 Set-Location $projDir
-git add app/updater.py firmware/src/config.h app/ui/index.html app/ui/app.js
+git add -u
 git diff --cached --quiet; if ($LASTEXITCODE -ne 0) {
     git commit -m "Release $tag"
 }
