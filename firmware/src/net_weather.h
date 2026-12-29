@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include <ESPmDNS.h>
 #include <WebServer.h>
 #include <Update.h>
@@ -43,25 +44,70 @@ public:
         _busyCheck = busyCheck;
 
         const char* host = (_rt && _rt->hostname[0] != '\0') ? _rt->hostname : DEVICE_HOSTNAME;
+        WiFi.persistent(false);
         WiFi.mode(WIFI_STA);
-        WiFi.setSleep(false);
+        WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+        WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
         WiFi.setHostname(host);
         WiFi.setAutoReconnect(true);
+        applyRadioTuning();
+
+        if (!_wifiEventRegistered) {
+            _wifiEventRegistered = true;
+            WiFi.onEvent([this](WiFiEvent_t event, WiFiEventInfo_t) {
+                if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED || event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+                    _radioRetunePending = true;
+                }
+            });
+        }
+
+        if (!_bgMutex) {
+            _bgMutex = xSemaphoreCreateMutex();
+        }
+        if (!_bgTaskHandle && _bgMutex) {
+            xTaskCreatePinnedToCore(bgTaskEntry, "sprout_net_bg", 8192, this, 1, &_bgTaskHandle, 0);
+        }
 
         if (strlen(_cfg->wifiSsid) > 0) {
             connectWifi(_cfg->wifiSsid, _cfg->wifiPass, false);
         }
     }
 
+    void applyRadioTuning() {
+        WifiTxPower preset = _cfg ? _cfg->wifiTxPower : WifiTxPower::Max;
+        wifi_power_t pwr = WIFI_POWER_19_5dBm;
+        if (preset == WifiTxPower::LowNoise) {
+            pwr = WIFI_POWER_15dBm;
+        } else if (preset == WifiTxPower::Balanced) {
+            pwr = WIFI_POWER_17dBm;
+        }
+        WiFi.setSleep(false);
+        esp_wifi_set_ps(WIFI_PS_NONE);
+#if defined(WIFI_BW20)
+        esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
+#elif defined(WIFI_BW_HT20)
+        esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+#endif
+        WiFi.setTxPower(pwr);
+    }
+
+    void setBgPaused(bool paused) {
+        _pauseBg = paused;
+    }
+
     // Attempt Wi-Fi connection; when blocking=true (e.g. from wifi_setup), waits up to 12s for an IP
     bool connectWifi(const char* ssid, const char* pass, bool blocking) {
         if (!ssid || strlen(ssid) == 0) return false;
         const char* host = (_rt && _rt->hostname[0] != '\0') ? _rt->hostname : DEVICE_HOSTNAME;
+        WiFi.persistent(false);
         WiFi.disconnect(true, true);
         delay(80);
         WiFi.mode(WIFI_STA);
-        WiFi.setSleep(false);
+        WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+        WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
         WiFi.setHostname(host);
+        WiFi.setAutoReconnect(true);
+        applyRadioTuning();
         WiFi.begin(ssid, pass ? pass : "");
 
         if (!blocking) return false;
@@ -80,30 +126,52 @@ public:
     }
 
     void update() {
+        unsigned long now = millis();
         wl_status_t st = WiFi.status();
         if (st == WL_CONNECTED) {
             if (!_rt->wifiConnected) {
                 onWifiConnected();
+            } else if (_radioRetunePending) {
+                _radioRetunePending = false;
+                applyRadioTuning();
             }
             if (_serverStarted) {
                 _server.handleClient();
             }
+            drainBgResults();
             // Periodic Open-Meteo fallback refresh every 20 minutes (delayed 15s after boot so PC push goes first)
-            unsigned long now = millis();
             if (_cfg->hasLocation && now > 15000UL && (_rt->lastWeatherFetchMs == 0 || now - _rt->lastWeatherFetchMs > 1200000UL)) {
-                fetchOpenMeteo();
+                requestWeatherFetch();
             }
         } else {
             if (_rt->wifiConnected) {
                 _rt->wifiConnected = false;
                 _rt->ipStr[0] = '\0';
             }
-            // Retry Wi-Fi cleanly if disconnected without interrupting an active WPA2 handshake
-            if (strlen(_cfg->wifiSsid) > 0 &&
-                (st == WL_DISCONNECTED || st == WL_NO_SSID_AVAIL || st == WL_CONNECT_FAILED) &&
-                (millis() - _lastRetryMs > 30000UL)) {
-                _lastRetryMs = millis();
-                WiFi.reconnect();
+            if (_disconnectSinceMs == 0) {
+                _disconnectSinceMs = now;
+            }
+            // Self-healing reconnect watchdog: fast retry every 12s, full clean STA reset every 3rd attempt
+            bool retryableState = (st == WL_DISCONNECTED || st == WL_NO_SSID_AVAIL ||
+                                   st == WL_CONNECT_FAILED || st == WL_CONNECTION_LOST ||
+                                   (st == WL_IDLE_STATUS && (now - _disconnectSinceMs > 15000UL)));
+            if (strlen(_cfg->wifiSsid) > 0 && retryableState && (now - _lastRetryMs > 12000UL)) {
+                _lastRetryMs = now;
+                _reconnectAttempts++;
+                if (_reconnectAttempts % 3 != 0) {
+                    WiFi.reconnect();
+                } else {
+                    const char* host = (_rt && _rt->hostname[0] != '\0') ? _rt->hostname : DEVICE_HOSTNAME;
+                    WiFi.disconnect(false, false);
+                    delay(60);
+                    WiFi.mode(WIFI_STA);
+                    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+                    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+                    WiFi.setHostname(host);
+                    WiFi.setAutoReconnect(true);
+                    applyRadioTuning();
+                    WiFi.begin(_cfg->wifiSsid, _cfg->wifiPass);
+                }
             }
         }
 
@@ -130,60 +198,30 @@ public:
         MDNS.addServiceTxt("sprout", "tcp", "busy", busy ? "1" : "0");
     }
 
+    void requestPeerDiscovery() {
+        if (!_mdnsStarted || !_rt || !_rt->wifiConnected || !_bgMutex) return;
+        if (xSemaphoreTake(_bgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+            strncpy(_bgSelfId, _rt->deviceId, sizeof(_bgSelfId) - 1);
+            _bgSelfId[sizeof(_bgSelfId) - 1] = '\0';
+            _peerReqPending = true;
+            xSemaphoreGive(_bgMutex);
+        }
+    }
+
+    void requestWeatherFetch() {
+        if (!_cfg || !_cfg->hasLocation || !_rt || !_rt->wifiConnected || !_bgMutex) return;
+        _rt->lastWeatherFetchMs = millis();
+        if (xSemaphoreTake(_bgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+            _bgReqLat = _cfg->lat;
+            _bgReqLon = _cfg->lon;
+            _weatherReqPending = true;
+            xSemaphoreGive(_bgMutex);
+        }
+    }
+
     int discoverPeers() {
         if (!_mdnsStarted || !_rt || !_rt->wifiConnected) return 0;
-        int found = MDNS.queryService("sprout", "tcp");
-        if (found <= 0) {
-            _rt->peerCount = 0;
-            return 0;
-        }
-        unsigned long now = millis();
-        uint8_t count = 0;
-        for (int i = 0; i < found && count < SproutRuntime::MAX_PEERS; i++) {
-            String id = MDNS.txt(i, "id");
-            if (id.length() == 0) continue;
-            if (strcasecmp(id.c_str(), _rt->deviceId) == 0) continue;
-            IPAddress ip = MDNS.address(i);
-            if ((uint32_t)ip == 0) continue;
-
-            // Deduplicate by device id
-            bool dup = false;
-            for (uint8_t k = 0; k < count; k++) {
-                if (strcasecmp(_rt->peers[k].id, id.c_str()) == 0) {
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) continue;
-
-            PeerInfo& p = _rt->peers[count++];
-            strncpy(p.id, id.c_str(), sizeof(p.id) - 1);
-            p.id[sizeof(p.id) - 1] = '\0';
-
-            String nm = MDNS.txt(i, "name");
-            strncpy(p.name, nm.length() > 0 ? nm.c_str() : "Sprout", sizeof(p.name) - 1);
-            p.name[sizeof(p.name) - 1] = '\0';
-
-            String ipStr = ip.toString();
-            strncpy(p.ip, ipStr.c_str(), sizeof(p.ip) - 1);
-            p.ip[sizeof(p.ip) - 1] = '\0';
-
-            String fw = MDNS.txt(i, "fw");
-            strncpy(p.fw, fw.c_str(), sizeof(p.fw) - 1);
-            p.fw[sizeof(p.fw) - 1] = '\0';
-
-            p.theme = themeFromName(MDNS.txt(i, "theme").c_str());
-            p.character = characterFromName(MDNS.txt(i, "char").c_str());
-            p.acc = accessoryFromName(MDNS.txt(i, "acc").c_str());
-            p.visitsEnabled = (MDNS.txt(i, "visits") != "0");
-            p.busy = (MDNS.txt(i, "busy") == "1");
-            p.paired = (MDNS.txt(i, "paired") == "1");
-            p.lastSeenMs = now;
-        }
-        // Refresh live /api/info for each discovered peer so custom nicknames never go stale in mDNS cache
-        for (uint8_t i = 0; i < count; i++) {
-            refreshPeerInfo(_rt->peers[i]);
-        }
+        uint8_t count = runPeerDiscoveryInto(_rt->deviceId, _rt->peers, SproutRuntime::MAX_PEERS);
         _rt->peerCount = count;
         return count;
     }
@@ -262,10 +300,101 @@ public:
         if (WiFi.status() != WL_CONNECTED || !_cfg->hasLocation) return false;
         _rt->lastWeatherFetchMs = millis();
 
+        float tempC = _rt->tempC;
+        int16_t code = -1;
+        float windKmh = _rt->windKmh;
+        bool hasTz = false;
+        int32_t tzOff = _cfg->tzOffsetSec;
+        if (!runWeatherFetchInto(_cfg->lat, _cfg->lon, tempC, code, windKmh, hasTz, tzOff)) {
+            return false;
+        }
+        _rt->tempC = tempC;
+        _rt->weatherCode = code;
+        _rt->windKmh = windKmh;
+        _rt->weatherKind = weatherKindFromWmo(_rt->weatherCode);
+        _rt->weatherValid = true;
+        if (hasTz && tzOff != _cfg->tzOffsetSec) {
+            _cfg->tzOffsetSec = tzOff;
+            configTime(_cfg->tzOffsetSec, 0, "pool.ntp.org", "time.nist.gov");
+        }
+        return true;
+    }
+
+private:
+    static void bgTaskEntry(void* arg) {
+        static_cast<SproutNet*>(arg)->bgTaskLoop();
+    }
+
+    uint8_t runPeerDiscoveryInto(const char* selfId, PeerInfo* outPeers, uint8_t maxPeers) {
+        if (!_mdnsStarted || _otaStarted || _pauseBg || WiFi.status() != WL_CONNECTED) return 0;
+        int found = MDNS.queryService("sprout", "tcp");
+        if (found <= 0) return 0;
+
+        unsigned long now = millis();
+        uint8_t count = 0;
+        for (int i = 0; i < found && count < maxPeers; i++) {
+            String id = MDNS.txt(i, "id");
+            if (id.length() == 0) continue;
+            if (selfId && selfId[0] != '\0' && strcasecmp(id.c_str(), selfId) == 0) continue;
+            IPAddress ip = MDNS.address(i);
+            if ((uint32_t)ip == 0) continue;
+
+            // Deduplicate by device id
+            bool dup = false;
+            for (uint8_t k = 0; k < count; k++) {
+                if (strcasecmp(outPeers[k].id, id.c_str()) == 0) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (dup) continue;
+
+            PeerInfo& p = outPeers[count++];
+            strncpy(p.id, id.c_str(), sizeof(p.id) - 1);
+            p.id[sizeof(p.id) - 1] = '\0';
+
+            String nm = MDNS.txt(i, "name");
+            strncpy(p.name, nm.length() > 0 ? nm.c_str() : "Sprout", sizeof(p.name) - 1);
+            p.name[sizeof(p.name) - 1] = '\0';
+
+            String ipStr = ip.toString();
+            strncpy(p.ip, ipStr.c_str(), sizeof(p.ip) - 1);
+            p.ip[sizeof(p.ip) - 1] = '\0';
+
+            String fw = MDNS.txt(i, "fw");
+            strncpy(p.fw, fw.c_str(), sizeof(p.fw) - 1);
+            p.fw[sizeof(p.fw) - 1] = '\0';
+
+            p.theme = themeFromName(MDNS.txt(i, "theme").c_str());
+            p.character = characterFromName(MDNS.txt(i, "char").c_str());
+            p.acc = accessoryFromName(MDNS.txt(i, "acc").c_str());
+            p.visitsEnabled = (MDNS.txt(i, "visits") != "0");
+            p.busy = (MDNS.txt(i, "busy") == "1");
+            p.paired = (MDNS.txt(i, "paired") == "1");
+            p.lastSeenMs = now;
+        }
+        // Refresh live /api/info for each discovered peer so custom nicknames never go stale in mDNS cache
+        for (uint8_t i = 0; i < count; i++) {
+            if (_otaStarted || _pauseBg || WiFi.status() != WL_CONNECTED) break;
+            refreshPeerInfo(outPeers[i]);
+        }
+        return count;
+    }
+
+    bool runWeatherFetchInto(
+        float lat,
+        float lon,
+        float& tempCOut,
+        int16_t& codeOut,
+        float& windKmhOut,
+        bool& hasTzOut,
+        int32_t& tzOut
+    ) {
+        if (_otaStarted || _pauseBg || WiFi.status() != WL_CONNECTED) return false;
         char url[220];
         snprintf(url, sizeof(url),
                  "http://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,wind_speed_10m&timezone=auto",
-                 _cfg->lat, _cfg->lon);
+                 lat, lon);
 
         HTTPClient http;
         http.setConnectTimeout(1500);
@@ -283,17 +412,12 @@ public:
             if (deserializeJson(doc, payload) == DeserializationError::Ok) {
                 JsonObject cur = doc["current"];
                 if (!cur.isNull()) {
-                    _rt->tempC = cur["temperature_2m"] | _rt->tempC;
-                    _rt->weatherCode = cur["weather_code"] | -1;
-                    _rt->windKmh = cur["wind_speed_10m"] | _rt->windKmh;
-                    _rt->weatherKind = weatherKindFromWmo(_rt->weatherCode);
-                    _rt->weatherValid = true;
-                    if (doc["utc_offset_seconds"].is<int>()) {
-                        int32_t off = doc["utc_offset_seconds"].as<int32_t>();
-                        if (off != _cfg->tzOffsetSec) {
-                            _cfg->tzOffsetSec = off;
-                            configTime(_cfg->tzOffsetSec, 0, "pool.ntp.org", "time.nist.gov");
-                        }
+                    tempCOut = cur["temperature_2m"] | tempCOut;
+                    codeOut = cur["weather_code"] | -1;
+                    windKmhOut = cur["wind_speed_10m"] | windKmhOut;
+                    hasTzOut = doc["utc_offset_seconds"].is<int>();
+                    if (hasTzOut) {
+                        tzOut = doc["utc_offset_seconds"].as<int32_t>();
                     }
                     return true;
                 }
@@ -304,9 +428,109 @@ public:
         return false;
     }
 
-private:
+    void bgTaskLoop() {
+        for (;;) {
+            if (_otaStarted || _pauseBg || !_rt || !_rt->wifiConnected || WiFi.status() != WL_CONNECTED) {
+                vTaskDelay(pdMS_TO_TICKS(200));
+                continue;
+            }
+
+            bool doPeers = false;
+            bool doWeather = false;
+            char selfId[13] = "";
+            float lat = 0.0f;
+            float lon = 0.0f;
+
+            if (xSemaphoreTake(_bgMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                if (_peerReqPending && _mdnsStarted) {
+                    _peerReqPending = false;
+                    doPeers = true;
+                    strncpy(selfId, _bgSelfId, sizeof(selfId) - 1);
+                    selfId[sizeof(selfId) - 1] = '\0';
+                } else if (_weatherReqPending) {
+                    _weatherReqPending = false;
+                    doWeather = true;
+                    lat = _bgReqLat;
+                    lon = _bgReqLon;
+                }
+                xSemaphoreGive(_bgMutex);
+            }
+
+            if (doPeers) {
+                PeerInfo localPeers[SproutRuntime::MAX_PEERS];
+                uint8_t count = runPeerDiscoveryInto(selfId, localPeers, SproutRuntime::MAX_PEERS);
+                if (!_otaStarted && !_pauseBg && WiFi.status() == WL_CONNECTED) {
+                    if (xSemaphoreTake(_bgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                        for (uint8_t i = 0; i < count; i++) {
+                            _bgPeers[i] = localPeers[i];
+                        }
+                        _bgPeerCount = count;
+                        _peerResultReady = true;
+                        xSemaphoreGive(_bgMutex);
+                    }
+                }
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+
+            if (doWeather) {
+                float tempC = 20.0f;
+                int16_t wCode = -1;
+                float windKmh = 0.0f;
+                bool hasTz = false;
+                int32_t tzOff = 0;
+                bool ok = runWeatherFetchInto(lat, lon, tempC, wCode, windKmh, hasTz, tzOff);
+                if (ok && !_otaStarted && !_pauseBg && WiFi.status() == WL_CONNECTED) {
+                    if (xSemaphoreTake(_bgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                        _bgTempC = tempC;
+                        _bgWeatherCode = wCode;
+                        _bgWindKmh = windKmh;
+                        _bgHasTz = hasTz;
+                        _bgTzOffset = tzOff;
+                        _weatherResultReady = true;
+                        xSemaphoreGive(_bgMutex);
+                    }
+                }
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+
+            vTaskDelay(pdMS_TO_TICKS(150));
+        }
+    }
+
+    void drainBgResults() {
+        if (!_bgMutex || !_rt || !_cfg) return;
+        if (!_peerResultReady && !_weatherResultReady) return;
+        if (xSemaphoreTake(_bgMutex, pdMS_TO_TICKS(5)) != pdTRUE) return;
+
+        if (_peerResultReady) {
+            for (uint8_t i = 0; i < _bgPeerCount && i < SproutRuntime::MAX_PEERS; i++) {
+                _rt->peers[i] = _bgPeers[i];
+            }
+            _rt->peerCount = _bgPeerCount;
+            _peerResultReady = false;
+        }
+        if (_weatherResultReady) {
+            _rt->tempC = _bgTempC;
+            _rt->weatherCode = _bgWeatherCode;
+            _rt->windKmh = _bgWindKmh;
+            _rt->weatherKind = weatherKindFromWmo(_rt->weatherCode);
+            _rt->weatherValid = true;
+            if (_bgHasTz && _bgTzOffset != _cfg->tzOffsetSec) {
+                _cfg->tzOffsetSec = _bgTzOffset;
+                configTime(_cfg->tzOffsetSec, 0, "pool.ntp.org", "time.nist.gov");
+            }
+            _weatherResultReady = false;
+        }
+        xSemaphoreGive(_bgMutex);
+    }
+
     void onWifiConnected() {
-        WiFi.setSleep(false);
+        applyRadioTuning();
+        _radioRetunePending = false;
+        _reconnectAttempts = 0;
+        _disconnectSinceMs = 0;
         _rt->wifiConnected = true;
         String ip = WiFi.localIP().toString();
         strncpy(_rt->ipStr, ip.c_str(), sizeof(_rt->ipStr) - 1);
@@ -564,6 +788,29 @@ private:
     bool _otaStarted = false;
     bool _otaFinished = false;
     bool _otaUnauthorized = false;
+    bool _wifiEventRegistered = false;
+    volatile bool _radioRetunePending = false;
+    volatile bool _pauseBg = false;
     unsigned long _lastRetryMs = 0;
+    unsigned long _disconnectSinceMs = 0;
+    uint16_t _reconnectAttempts = 0;
     unsigned long _lastClockCheckMs = 0;
+
+    // Core 0 non-blocking background worker state
+    TaskHandle_t _bgTaskHandle = nullptr;
+    SemaphoreHandle_t _bgMutex = nullptr;
+    bool _peerReqPending = false;
+    volatile bool _peerResultReady = false;
+    char _bgSelfId[13] = "";
+    PeerInfo _bgPeers[SproutRuntime::MAX_PEERS];
+    uint8_t _bgPeerCount = 0;
+    bool _weatherReqPending = false;
+    volatile bool _weatherResultReady = false;
+    float _bgReqLat = 0.0f;
+    float _bgReqLon = 0.0f;
+    float _bgTempC = 20.0f;
+    float _bgWindKmh = 0.0f;
+    int16_t _bgWeatherCode = -1;
+    bool _bgHasTz = false;
+    int32_t _bgTzOffset = 0;
 };

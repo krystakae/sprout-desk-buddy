@@ -13,7 +13,7 @@
 #define TOUCH_PIN 32
 #endif
 
-#define FW_VERSION "1.3.1"
+#define FW_VERSION "1.3.2"
 #define DEVICE_HOSTNAME "sprout"
 #define SCREEN_W 240
 #define SCREEN_H 240
@@ -35,13 +35,15 @@ enum class ThemeId : uint8_t {
     Sakura = 1,
     Sage = 2,
     Autumn = 3,
-    Lavender = 4
+    Lavender = 4,
+    Blueberry = 5
 };
 
 enum class CharacterId : uint8_t {
     Sprout = 0,
     Bunny = 1,
-    Raccoon = 2
+    Raccoon = 2,
+    Shepherd = 3
 };
 
 enum class WeatherKind : uint8_t {
@@ -94,7 +96,11 @@ enum class AccessoryPref : uint8_t {
     Bow = 5,
     Beanie = 6,
     Leaf = 7,
-    Crown = 8
+    Crown = 8,
+    Frog = 9,
+    Beret = 10,
+    Halo = 11,
+    Cowboy = 12
 };
 
 enum class BubbleKind : uint8_t {
@@ -108,6 +114,12 @@ enum class VisitState : uint8_t {
     Home = 0,
     Away = 1,
     Hosting = 2
+};
+
+enum class WifiTxPower : uint8_t {
+    Max = 0,
+    Balanced = 1,
+    LowNoise = 2
 };
 
 struct PeerInfo {
@@ -155,6 +167,7 @@ struct SproutConfig {
     char pairedHost[32] = "";      // Paired PC name
     bool visitsEnabled = true;     // Allow cube-to-cube visits & social messages
     bool autoVisits = true;        // Occasionally auto-visit calm neighbors
+    WifiTxPower wifiTxPower = WifiTxPower::Max;
 };
 
 struct SproutRuntime {
@@ -283,6 +296,7 @@ inline ThemeId themeFromName(const char* s) {
     if (strcasecmp(s, "sage") == 0) return ThemeId::Sage;
     if (strcasecmp(s, "autumn") == 0) return ThemeId::Autumn;
     if (strcasecmp(s, "lavender") == 0) return ThemeId::Lavender;
+    if (strcasecmp(s, "blueberry") == 0 || strcasecmp(s, "blue") == 0) return ThemeId::Blueberry;
     return ThemeId::Classic;
 }
 
@@ -292,6 +306,7 @@ inline const char* themeToName(ThemeId t) {
         case ThemeId::Sage: return "sage";
         case ThemeId::Autumn: return "autumn";
         case ThemeId::Lavender: return "lavender";
+        case ThemeId::Blueberry: return "blueberry";
         default: return "classic";
     }
 }
@@ -300,6 +315,7 @@ inline CharacterId characterFromName(const char* s) {
     if (!s) return CharacterId::Sprout;
     if (strcasecmp(s, "bunny") == 0 || strcasecmp(s, "rabbit") == 0) return CharacterId::Bunny;
     if (strcasecmp(s, "raccoon") == 0) return CharacterId::Raccoon;
+    if (strcasecmp(s, "shepherd") == 0 || strcasecmp(s, "dog") == 0 || strcasecmp(s, "pup") == 0 || strcasecmp(s, "gsd") == 0) return CharacterId::Shepherd;
     return CharacterId::Sprout;
 }
 
@@ -307,6 +323,7 @@ inline const char* characterToName(CharacterId c) {
     switch (c) {
         case CharacterId::Bunny: return "bunny";
         case CharacterId::Raccoon: return "raccoon";
+        case CharacterId::Shepherd: return "shepherd";
         default: return "sprout";
     }
 }
@@ -432,6 +449,10 @@ inline AccessoryPref accessoryFromName(const char* s) {
     if (strcasecmp(s, "beanie") == 0) return AccessoryPref::Beanie;
     if (strcasecmp(s, "leaf") == 0) return AccessoryPref::Leaf;
     if (strcasecmp(s, "crown") == 0) return AccessoryPref::Crown;
+    if (strcasecmp(s, "frog") == 0) return AccessoryPref::Frog;
+    if (strcasecmp(s, "beret") == 0) return AccessoryPref::Beret;
+    if (strcasecmp(s, "halo") == 0) return AccessoryPref::Halo;
+    if (strcasecmp(s, "cowboy") == 0) return AccessoryPref::Cowboy;
     return AccessoryPref::Seasonal;
 }
 
@@ -445,6 +466,10 @@ inline const char* accessoryToName(AccessoryPref a) {
         case AccessoryPref::Beanie: return "beanie";
         case AccessoryPref::Leaf: return "leaf";
         case AccessoryPref::Crown: return "crown";
+        case AccessoryPref::Frog: return "frog";
+        case AccessoryPref::Beret: return "beret";
+        case AccessoryPref::Halo: return "halo";
+        case AccessoryPref::Cowboy: return "cowboy";
         default: return "seasonal";
     }
 }
@@ -467,12 +492,13 @@ inline AccessoryPref resolveActiveAccessory(AccessoryPref pref, int year, int mo
         return AccessoryPref::Bow;
     }
     if (pref == AccessoryPref::Daily) {
-        static const AccessoryPref kPool[5] = {
+        static const AccessoryPref kPool[9] = {
             AccessoryPref::Flower, AccessoryPref::Witch, AccessoryPref::Bow,
-            AccessoryPref::Beanie, AccessoryPref::Leaf
+            AccessoryPref::Beanie, AccessoryPref::Leaf, AccessoryPref::Frog,
+            AccessoryPref::Beret, AccessoryPref::Halo, AccessoryPref::Cowboy
         };
         uint32_t seed = (uint32_t)(year * 372 + month * 31 + day);
-        return kPool[seed % 5];
+        return kPool[seed % 9];
     }
     return pref;
 }
@@ -499,4 +525,19 @@ inline bool isEasterDay(int year, int month, int day) {
     int em = 0, ed = 0;
     computeEasterDate(year, em, ed);
     return (month == em && day == ed);
+}
+
+inline WifiTxPower wifiTxPowerFromName(const char* s) {
+    if (!s) return WifiTxPower::Max;
+    if (strcasecmp(s, "balanced") == 0) return WifiTxPower::Balanced;
+    if (strcasecmp(s, "low_noise") == 0 || strcasecmp(s, "low") == 0) return WifiTxPower::LowNoise;
+    return WifiTxPower::Max;
+}
+
+inline const char* wifiTxPowerToName(WifiTxPower p) {
+    switch (p) {
+        case WifiTxPower::Balanced: return "balanced";
+        case WifiTxPower::LowNoise: return "low_noise";
+        default: return "max";
+    }
 }

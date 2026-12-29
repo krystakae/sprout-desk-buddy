@@ -41,7 +41,7 @@ struct ThemePalette {
 };
 
 inline const ThemePalette& getThemePalette(ThemeId id) {
-    static const ThemePalette palettes[5] = {
+    static const ThemePalette palettes[6] = {
         // 0: Classic Soft-Red Toadstool (Default Cottagecore)
         {
             rgb565(224, 92, 86),    // capMain (warm soft coral-red)
@@ -171,10 +171,36 @@ inline const ThemePalette& getThemePalette(ThemeId id) {
             rgb565(244, 144, 194),  // heartColor
             rgb565(146, 118, 204),  // scarfA
             rgb565(244, 236, 255)   // scarfB
+        },
+        // 5: Blueberry Mist (Soft Periwinkle-Cornflower Cottagecore Blue)
+        {
+            rgb565(112, 156, 226),  // capMain
+            rgb565(74, 114, 184),   // capDark
+            rgb565(156, 194, 248),  // capHighlight
+            rgb565(248, 250, 255),  // capSpot
+            rgb565(216, 224, 240),  // capUnder
+            rgb565(250, 248, 242),  // stemMain
+            rgb565(216, 220, 232),  // stemShadow
+            rgb565(244, 152, 178),  // blush
+            rgb565(36, 44, 66),     // eyeDark
+            rgb565(72, 108, 104),   // hillBack
+            rgb565(90, 134, 120),   // hillFront
+            rgb565(126, 178, 154),  // mossLight
+            rgb565(58, 92, 88),     // mossDark
+            rgb565(156, 198, 252),  // flowerA (bluebell)
+            rgb565(248, 248, 255),  // flowerB (white blossom)
+            rgb565(24, 32, 48),     // clockBgTop
+            rgb565(16, 22, 34),     // clockBgBot
+            rgb565(132, 178, 244),  // clockAccent
+            rgb565(244, 248, 255),  // clockText
+            rgb565(176, 196, 224),  // clockSubtext
+            rgb565(248, 132, 168),  // heartColor
+            rgb565(98, 146, 214),   // scarfA
+            rgb565(242, 246, 255)   // scarfB
         }
     };
     uint8_t idx = static_cast<uint8_t>(id);
-    if (idx >= 5) idx = 0;
+    if (idx >= 6) idx = 0;
     return palettes[idx];
 }
 
@@ -188,7 +214,7 @@ struct CharacterCoat {
 
 // Subtle themed coat variants for Woodland Bunny (keeps cozy natural fur feel)
 inline const CharacterCoat& getBunnyCoat(ThemeId id) {
-    static const CharacterCoat coats[5] = {
+    static const CharacterCoat coats[6] = {
         // 0: Classic warm cream bunny
         { rgb565(248, 240, 224), rgb565(218, 204, 184), rgb565(255, 250, 242), rgb565(132, 108, 92),  rgb565(244, 174, 182) },
         // 1: Sakura strawberry-cream bunny
@@ -198,16 +224,18 @@ inline const CharacterCoat& getBunnyCoat(ThemeId id) {
         // 3: Autumn toasted cinnamon bunny
         { rgb565(224, 188, 154), rgb565(186, 146, 112), rgb565(248, 234, 214), rgb565(116, 76, 52),   rgb565(238, 164, 152) },
         // 4: Lavender moonlight-cream bunny
-        { rgb565(242, 236, 248), rgb565(208, 198, 224), rgb565(252, 248, 255), rgb565(118, 102, 144), rgb565(234, 168, 210) }
+        { rgb565(242, 236, 248), rgb565(208, 198, 224), rgb565(252, 248, 255), rgb565(118, 102, 144), rgb565(234, 168, 210) },
+        // 5: Blueberry frosty cream-blue bunny
+        { rgb565(240, 244, 252), rgb565(198, 210, 232), rgb565(252, 254, 255), rgb565(96, 112, 146),  rgb565(236, 168, 196) }
     };
     uint8_t idx = static_cast<uint8_t>(id);
-    if (idx >= 5) idx = 0;
+    if (idx >= 6) idx = 0;
     return coats[idx];
 }
 
 // Subtle themed coat variants for Woodland Raccoon (classic bandit mask + striped tail)
 inline const CharacterCoat& getRaccoonCoat(ThemeId id) {
-    static const CharacterCoat coats[5] = {
+    static const CharacterCoat coats[6] = {
         // 0: Classic silver-gray raccoon
         { rgb565(166, 168, 176), rgb565(126, 128, 138), rgb565(234, 230, 222), rgb565(64, 62, 70),    rgb565(216, 176, 174) },
         // 1: Sakura rosy dusty-gray raccoon
@@ -217,10 +245,33 @@ inline const CharacterCoat& getRaccoonCoat(ThemeId id) {
         // 3: Autumn warm cocoa raccoon
         { rgb565(168, 138, 116), rgb565(132, 104, 84),  rgb565(240, 224, 202), rgb565(74, 52, 40),    rgb565(222, 166, 148) },
         // 4: Lavender twilight slate-violet raccoon
-        { rgb565(160, 156, 184), rgb565(122, 116, 148), rgb565(236, 232, 246), rgb565(62, 54, 84),    rgb565(224, 170, 206) }
+        { rgb565(160, 156, 184), rgb565(122, 116, 148), rgb565(236, 232, 246), rgb565(62, 54, 84),    rgb565(224, 170, 206) },
+        // 5: Blueberry misty slate-blue raccoon
+        { rgb565(152, 168, 194), rgb565(112, 128, 158), rgb565(234, 240, 248), rgb565(48, 58, 84),    rgb565(224, 174, 196) }
     };
     uint8_t idx = static_cast<uint8_t>(id);
-    if (idx >= 5) idx = 0;
+    if (idx >= 6) idx = 0;
+    return coats[idx];
+}
+
+// Subtle themed coat variants for German Shepherd (classic black-and-tan shifting softly per theme)
+inline const CharacterCoat& getShepherdCoat(ThemeId id) {
+    static const CharacterCoat coats[6] = {
+        // 0: Classic black-and-tan shepherd
+        { rgb565(218, 168, 104), rgb565(176, 128, 72),  rgb565(248, 224, 184), rgb565(54, 42, 36),    rgb565(226, 166, 154) },
+        // 1: Sakura cream-and-rose shepherd
+        { rgb565(234, 186, 162), rgb565(196, 144, 124), rgb565(254, 236, 224), rgb565(72, 48, 56),    rgb565(246, 164, 186) },
+        // 2: Sage woodland sable shepherd
+        { rgb565(196, 168, 118), rgb565(156, 132, 86),  rgb565(242, 232, 198), rgb565(52, 54, 42),    rgb565(222, 174, 158) },
+        // 3: Autumn cinnamon-red sable shepherd
+        { rgb565(216, 138, 76),  rgb565(172, 98, 48),   rgb565(248, 218, 178), rgb565(58, 36, 28),    rgb565(232, 154, 134) },
+        // 4: Lavender moonlight silver shepherd
+        { rgb565(196, 184, 212), rgb565(156, 142, 176), rgb565(244, 238, 252), rgb565(52, 44, 72),    rgb565(228, 168, 206) },
+        // 5: Blueberry frosted-blue sable shepherd
+        { rgb565(188, 202, 224), rgb565(144, 162, 192), rgb565(242, 246, 255), rgb565(42, 52, 74),    rgb565(228, 168, 186) }
+    };
+    uint8_t idx = static_cast<uint8_t>(id);
+    if (idx >= 6) idx = 0;
     return coats[idx];
 }
 

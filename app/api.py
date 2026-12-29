@@ -1028,7 +1028,7 @@ class SproutApi:
 
     def set_character(self, character: str) -> dict[str, Any]:
         clean = str(character or "sprout").strip().lower()
-        if clean not in ("sprout", "bunny", "raccoon"):
+        if clean not in ("sprout", "bunny", "raccoon", "shepherd"):
             clean = "sprout"
         self.transport.send_command({"cmd": "set_character", "character": clean})
         return self.get_state()
@@ -1414,10 +1414,13 @@ class SproutApi:
         return self.get_state()
 
     def send_buddy_social(self, target_ip: str, kind: str, text: str = "") -> dict[str, Any]:
+        clean_kind = str(kind or "wave").strip().lower()
+        if clean_kind not in ("treat", "wave", "hug", "sparkles", "boop"):
+            clean_kind = "wave"
         res = self.transport.send_command({
             "cmd": "visit_social",
             "target_ip": str(target_ip or ""),
-            "kind": "treat" if str(kind).lower() == "treat" else "wave",
+            "kind": clean_kind,
             "text": _sanitize_ascii(str(text or ""), 44),
         }, timeout=5.0)
         state = self.get_state()
@@ -1504,6 +1507,13 @@ class SproutApi:
         if nets:
             return {"ok": True, "source": "windows", "networks": nets}
         return {"ok": False, "error": "No Wi-Fi networks found (connect cube or enable Wi-Fi on PC)."}
+
+    def set_wifi_tx_power(self, preset: str) -> dict[str, Any]:
+        clean = str(preset or "max").strip().lower()
+        if clean not in ("max", "balanced", "low_noise"):
+            clean = "max"
+        self.transport.send_command({"cmd": "set_wifi_tx_power", "tx_power": clean})
+        return self.get_state()
 
     def setup_wifi(self, ssid: str, password: str) -> dict[str, Any]:
         resp = self.transport.send_command(

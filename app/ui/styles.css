@@ -1031,6 +1031,17 @@ input[type="date"] {
   border: 1px solid var(--border);
 }
 
+.buddy-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.buddy-row .btn-group {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .device-meta {
   display: flex;
   align-items: center;
@@ -1114,7 +1125,37 @@ input[type="date"] {
   color: var(--warn);
 }
 
-/* Wi-Fi Scan Results */
+/* Wi-Fi Scan Results & Radio Controls */
+.wifi-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.wifi-radio-row {
+  margin-top: 12px;
+}
+
+.wifi-radio-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.wifi-tx-segmented {
+  width: 100%;
+}
+
+.wifi-tx-segmented button {
+  flex: 1;
+  white-space: nowrap;
+}
+
 .wifi-scan-list {
   display: flex;
   flex-direction: column;

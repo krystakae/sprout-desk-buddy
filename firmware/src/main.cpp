@@ -109,7 +109,7 @@ void loadConfig() {
     cfg.mode = (ScreenMode)prefs.getUChar("mode", 0);
     cfg.theme = (ThemeId)prefs.getUChar("theme", 0);
     uint8_t charVal = prefs.getUChar("char", 0);
-    cfg.character = (charVal < 3) ? (CharacterId)charVal : CharacterId::Sprout;
+    cfg.character = (charVal < 4) ? (CharacterId)charVal : CharacterId::Sprout;
     cfg.brightness = prefs.getUChar("bright", 80);
     cfg.nightDim = prefs.getUChar("ndim", 22);
     cfg.rotation = prefs.getUChar("rot", 0) % 4;
@@ -146,6 +146,8 @@ void loadConfig() {
     cfg.pairedHost[sizeof(cfg.pairedHost) - 1] = '\0';
     cfg.visitsEnabled = prefs.getBool("ven", true);
     cfg.autoVisits = prefs.getBool("aven", true);
+    uint8_t wtx = prefs.getUChar("wtx", 0);
+    cfg.wifiTxPower = (wtx < 3) ? (WifiTxPower)wtx : WifiTxPower::Max;
     prefs.end();
 }
 
@@ -181,6 +183,7 @@ void saveConfig() {
     prefs.putString("phost", cfg.pairedHost);
     prefs.putBool("ven", cfg.visitsEnabled);
     prefs.putBool("aven", cfg.autoVisits);
+    prefs.putUChar("wtx", (uint8_t)cfg.wifiTxPower);
     prefs.end();
 }
 
@@ -195,6 +198,7 @@ void saveVisitPrefs() {
     prefs.begin("sprout", false);
     prefs.putBool("ven", cfg.visitsEnabled);
     prefs.putBool("aven", cfg.autoVisits);
+    prefs.putUChar("wtx", (uint8_t)cfg.wifiTxPower);
     prefs.end();
 }
 
@@ -337,6 +341,8 @@ String buildStatusJson() {
     doc["event_days"] = rt.eventDays;
     doc["wifi"] = rt.wifiConnected;
     doc["wifi_rssi"] = rt.wifiConnected ? WiFi.RSSI() : 0;
+    doc["wifi_channel"] = rt.wifiConnected ? WiFi.channel() : 0;
+    doc["wifi_tx_power"] = wifiTxPowerToName(cfg.wifiTxPower);
     doc["uptime_sec"] = (uint32_t)(now / 1000UL);
     doc["ssid"] = cfg.wifiSsid;
     doc["ip"] = rt.ipStr;
@@ -944,10 +950,10 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
             prefs.begin("sprout", false);
             prefs.putUInt("treats", cfg.treats);
             prefs.end();
-            uint8_t treatCount = (cfg.character == CharacterId::Sprout) ? 4 : 5;
+            uint8_t treatCount = 5;
             rt.treatKind = (uint8_t)(((cfg.treats - 1) % treatCount) + 1);
             rt.treatStartMs = now;
-            rt.treatDurMs = (rt.treatKind == 5) ? 9000UL : 8500UL;
+            rt.treatDurMs = (rt.treatKind == 5) ? ((cfg.character == CharacterId::Shepherd) ? 9500UL : 9000UL) : 8500UL;
             rt.happyStartMs = now;
             rt.happyDurMs = 4500UL;
             renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
@@ -955,8 +961,35 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
             char msg[80];
             if (cfg.character == CharacterId::Bunny) snprintf(msg, sizeof(msg), "%s sent a carrot!", fromName);
             else if (cfg.character == CharacterId::Raccoon) snprintf(msg, sizeof(msg), "%s sent a cookie!", fromName);
+            else if (cfg.character == CharacterId::Shepherd) snprintf(msg, sizeof(msg), "%s sent a bone!", fromName);
             else snprintf(msg, sizeof(msg), "%s sent a berry!", fromName);
             showBubble(msg, BubbleKind::Love, 5000UL);
+        } else if (strcasecmp(kind, "hug") == 0) {
+            rt.happyStartMs = now;
+            rt.happyDurMs = 4500UL;
+            renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
+                                   (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 188 : 134, 8);
+            char msg[80];
+            snprintf(msg, sizeof(msg), "%s sent a big hug!", fromName);
+            showBubble(msg, BubbleKind::Love, 5500UL);
+        } else if (strcasecmp(kind, "sparkles") == 0) {
+            rt.confettiStartMs = now;
+            rt.confettiDurMs = 6000UL;
+            rt.happyStartMs = now;
+            rt.happyDurMs = 4500UL;
+            renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
+                                   (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 188 : 134, 6);
+            char msg[80];
+            snprintf(msg, sizeof(msg), "%s sent sparkles!", fromName);
+            showBubble(msg, BubbleKind::Love, 5500UL);
+        } else if (strcasecmp(kind, "boop") == 0) {
+            rt.happyStartMs = now;
+            rt.happyDurMs = 3200UL;
+            renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
+                                   (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 188 : 134, 4);
+            char msg[80];
+            snprintf(msg, sizeof(msg), "%s booped your nose!", fromName);
+            showBubble(msg, BubbleKind::Love, 4500UL);
         } else {
             rt.happyStartMs = now;
             rt.happyDurMs = 3500UL;
@@ -1130,8 +1163,20 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         return buildStatusJson();
     }
 
+    if (strcmp(cmd, "set_wifi_tx_power") == 0) {
+        WifiTxPower nextPwr = wifiTxPowerFromName(doc["tx_power"] | "max");
+        if (nextPwr != cfg.wifiTxPower) {
+            cfg.wifiTxPower = nextPwr;
+            prefs.begin("sprout", false);
+            prefs.putUChar("wtx", (uint8_t)cfg.wifiTxPower);
+            prefs.end();
+        }
+        net.applyRadioTuning();
+        return buildStatusJson();
+    }
+
     if (strcmp(cmd, "get_peers") == 0) {
-        net.discoverPeers();
+        net.requestPeerDiscovery();
         return buildStatusJson();
     }
 
@@ -1209,10 +1254,10 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         prefs.begin("sprout", false);
         prefs.putUInt("treats", cfg.treats);
         prefs.end();
-        uint8_t treatCount = (cfg.character == CharacterId::Sprout) ? 4 : 5;
+        uint8_t treatCount = 5;
         rt.treatKind = (uint8_t)(((cfg.treats - 1) % treatCount) + 1);
         rt.treatStartMs = now;
-        rt.treatDurMs = (rt.treatKind == 5) ? 9000UL : 8500UL;
+        rt.treatDurMs = (rt.treatKind == 5) ? ((cfg.character == CharacterId::Shepherd) ? 9500UL : 9000UL) : 8500UL;
         rt.happyStartMs = now;
         rt.happyDurMs = 4500UL;
         renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
@@ -1220,16 +1265,26 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         const char* msg = "Yum! Berry magic!";
         if (cfg.character == CharacterId::Bunny) msg = "Crunch! Carrot magic!";
         else if (cfg.character == CharacterId::Raccoon) msg = "Yum! Cookie magic!";
+        else if (cfg.character == CharacterId::Shepherd) msg = "Arf! Bone treat magic!";
         if (rt.treatKind == 2) {
             if (cfg.character == CharacterId::Bunny) msg = "A mini Bunny hopped in!";
             else if (cfg.character == CharacterId::Raccoon) msg = "A mini Raccoon appeared!";
+            else if (cfg.character == CharacterId::Shepherd) msg = "A mini Pup trotted in!";
             else msg = "A mini Sprout appeared!";
         }
-        else if (rt.treatKind == 3) msg = "Rainbow treat magic!";
-        else if (rt.treatKind == 4) msg = "Sugar zoomies! Hehe!";
+        else if (rt.treatKind == 3) {
+            if (cfg.character == CharacterId::Shepherd) msg = "Rainbow bone magic!";
+            else msg = "Rainbow treat magic!";
+        }
+        else if (rt.treatKind == 4) {
+            if (cfg.character == CharacterId::Shepherd) msg = "Puppy zoomies! Woof!";
+            else msg = "Sugar zoomies! Hehe!";
+        }
         else if (rt.treatKind == 5) {
             if (cfg.character == CharacterId::Bunny) msg = "Carrot avalanche! Hehe!";
             else if (cfg.character == CharacterId::Raccoon) msg = "Trashcan jackpot! Apple core!";
+            else if (cfg.character == CharacterId::Shepherd) msg = "Fetch time! Tennis ball!";
+            else msg = "Fairy ring magic! Glowy!";
         }
         showBubble(msg, BubbleKind::Love, 3500UL);
         return buildStatusJson();
@@ -1595,6 +1650,7 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         ScannedNet nets[12];
         int netCount = 0;
 
+        net.setBgPaused(true);
         int found = WiFi.scanNetworks(false, false, false, 180);
         for (int i = 0; i < found; i++) {
             String s = WiFi.SSID(i);
@@ -1636,6 +1692,7 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
             }
         }
         WiFi.scanDelete();
+        net.setBgPaused(false);
 
         // Sort descending by RSSI
         for (int i = 0; i < netCount - 1; i++) {
@@ -1674,9 +1731,11 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         cfg.wifiPass[sizeof(cfg.wifiPass) - 1] = '\0';
         saveConfig();
 
+        net.setBgPaused(true);
         bool ok = net.connectWifi(cfg.wifiSsid, cfg.wifiPass, true);
+        net.setBgPaused(false);
         if (ok && cfg.hasLocation) {
-            net.fetchOpenMeteo();
+            net.requestWeatherFetch();
         }
         JsonDocument rep;
         rep["event"] = "wifi_result";
@@ -1746,7 +1805,10 @@ void tryVisitRandomNeighbor() {
         return;
     }
     if (!rt.wifiConnected || !cfg.visitsEnabled || isCubeBusyForVisit()) return;
-    if (rt.peerCount == 0) net.discoverPeers();
+    if (rt.peerCount == 0) {
+        net.requestPeerDiscovery();
+        return;
+    }
     int eligible[SproutRuntime::MAX_PEERS];
     int n = 0;
     for (uint8_t i = 0; i < rt.peerCount; i++) {
@@ -1844,7 +1906,7 @@ void updateVisitsAndPairing() {
     if (rt.wifiConnected && cfg.visitsEnabled && !isCubeBusyForVisit()) {
         if (now > 45000UL && (lastPeerScanMs == 0 || (now - lastPeerScanMs >= PEER_SCAN_INTERVAL_MS))) {
             lastPeerScanMs = now;
-            net.discoverPeers();
+            net.requestPeerDiscovery();
         }
         if (cfg.autoVisits && rt.nextAutoVisitMs > 0 && (long)(now - rt.nextAutoVisitMs) >= 0) {
             scheduleNextAutoVisit();

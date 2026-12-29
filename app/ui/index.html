@@ -44,7 +44,7 @@
     <!-- Cozy Update & Firmware Drawer (auto-shown when updates exist or when Update is clicked) -->
     <div id="updateBanner" class="update-banner hidden">
       <div class="update-banner-info">
-        <span id="updateBannerText">App v1.3.1 · Cube offline</span>
+        <span id="updateBannerText">App v1.3.2 · Cube offline</span>
         <div id="updateStatusMsg" class="update-status-msg"></div>
       </div>
       <div class="btn-group">
@@ -120,6 +120,7 @@
             <button class="pill-btn active" data-char="sprout">🍄 Sprout</button>
             <button class="pill-btn" data-char="bunny">🐰 Bunny</button>
             <button class="pill-btn" data-char="raccoon">🦝 Raccoon</button>
+            <button class="pill-btn" data-char="shepherd">🐕 Shepherd</button>
           </div>
 
           <div class="divider"></div>
@@ -143,6 +144,9 @@
             <button class="theme-chip" data-theme="lavender">
               <span class="swatch" style="background:#ac8ade"></span>Lavender Mist
             </button>
+            <button class="theme-chip" data-theme="blueberry">
+              <span class="swatch" style="background:#709ce2"></span>Blueberry Mist
+            </button>
           </div>
 
           <div class="divider"></div>
@@ -159,6 +163,10 @@
             <button class="pill-btn" data-acc="bow">🎀 Bow</button>
             <button class="pill-btn" data-acc="beanie">🧶 Winter Beanie</button>
             <button class="pill-btn" data-acc="leaf">🌱 Tiny Leaf</button>
+            <button class="pill-btn" data-acc="frog">🐸 Frog Friend</button>
+            <button class="pill-btn" data-acc="beret">🎨 Beret</button>
+            <button class="pill-btn" data-acc="halo">😇 Halo</button>
+            <button class="pill-btn" data-acc="cowboy">🤠 Cowboy Hat</button>
             <button class="pill-btn" data-acc="crown" id="btnAccCrown" title="Unlocks at 100 pats (Friendship Lv.3)">👑 Crown</button>
           </div>
 
@@ -615,7 +623,10 @@
           <div class="card">
             <div class="card-title-row">
               <span class="card-title">One-Click Cube Wi-Fi &amp; Wireless OTA</span>
-              <span id="wifiIpBadge" class="pill-stat">USB Only</span>
+              <div class="wifi-badges">
+                <span id="wifiSignalBadge" class="pill-stat hidden"></span>
+                <span id="wifiIpBadge" class="pill-stat">USB Only</span>
+              </div>
             </div>
             <label class="field">
               <span>Wi-Fi Network (SSID)</span>
@@ -635,6 +646,18 @@
             <div class="form-row" style="margin-top:10px;">
               <input id="inpManualIp" type="text" placeholder="Manual IP fallback (e.g. 172.16.21.196)" />
               <button id="btnSaveManualIp" class="btn btn-secondary">Use IP</button>
+            </div>
+            <div class="wifi-radio-row">
+              <div class="wifi-radio-head">
+                <strong style="font-size:12.5px;">Wi-Fi Radio Power</strong>
+                <span class="helper" style="margin:0;">20 MHz HT20 · Sleep Off · Strongest AP</span>
+              </div>
+              <div id="wifiTxGroup" class="segmented wifi-tx-segmented">
+                <button data-tx="max" class="active">Max (19.5 dBm)</button>
+                <button data-tx="balanced">Balanced (17 dBm)</button>
+                <button data-tx="low_noise">Low-Noise (15 dBm)</button>
+              </div>
+              <p class="helper" style="margin:4px 0 0;">Try Balanced or Low-Noise if a thin USB cable causes signal drops near your router.</p>
             </div>
             <div class="divider"></div>
             <div class="form-row space-between">
@@ -670,7 +693,7 @@
           <div class="card">
             <div class="card-title-row">
               <span class="card-title">Windows App Preferences</span>
-              <span id="appVersionPill" class="pill-stat">v1.3.1</span>
+              <span id="appVersionPill" class="pill-stat">v1.3.2</span>
             </div>
             <div class="pref-row">
               <div>
