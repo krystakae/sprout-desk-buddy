@@ -31,7 +31,7 @@
       </div>
 
       <div class="topbar-right">
-        <div id="connBadge" class="conn-badge disconnected">
+        <div id="connBadge" class="conn-badge disconnected" role="button" tabindex="0" title="Click to open cube picker &amp; pairing">
           <span class="conn-dot"></span>
           <span id="connLabel">Searching for Sprout...</span>
         </div>
@@ -44,7 +44,7 @@
     <!-- Cozy Update & Firmware Drawer (auto-shown when updates exist or when Update is clicked) -->
     <div id="updateBanner" class="update-banner hidden">
       <div class="update-banner-info">
-        <span id="updateBannerText">App v1.1.2 · Cube offline</span>
+        <span id="updateBannerText">App v1.2.0 · Cube offline</span>
         <div id="updateStatusMsg" class="update-status-msg"></div>
       </div>
       <div class="btn-group">
@@ -52,6 +52,32 @@
         <button id="btnBannerOta" class="btn btn-secondary">⚡ Update Cube</button>
         <button id="btnInstallUpdate" class="btn btn-primary hidden">✨ Update App &amp; Restart</button>
         <button id="btnDismissUpdate" class="btn btn-ghost" title="Close update panel">✕</button>
+      </div>
+    </div>
+
+    <!-- Pair Your Sprout Cube Banner (shown when unpaired or pairing was reset) -->
+    <div id="pairingBanner" class="pair-banner hidden">
+      <div class="pair-banner-head">
+        <div>
+          <strong id="pairingBannerTitle">Pair Your Sprout Cube</strong>
+          <p id="pairingBannerSub" class="helper" style="margin:2px 0 0;">Each cube links 1-to-1 to one PC with a 6-digit PIN shown on its screen so multiple cubes never conflict.</p>
+        </div>
+        <div class="btn-group">
+          <button id="btnScanCubes" class="btn btn-secondary">↻ Scan</button>
+          <button id="btnClosePairing" class="btn btn-ghost" title="Close device picker">✕</button>
+        </div>
+      </div>
+      <div id="pairingDeviceList" class="device-list"></div>
+      <div id="pinEntryBox" class="pin-entry-box hidden">
+        <div class="pin-entry-head">
+          <strong id="pinTargetLabel">Enter the 6-digit PIN shown on your cube</strong>
+        </div>
+        <div class="form-row">
+          <input id="inpPairPin" class="pin-input" type="text" inputmode="numeric" maxlength="6" placeholder="123456" />
+          <button id="btnConfirmPin" class="btn btn-primary" style="flex-shrink:0;">Confirm Pairing</button>
+          <button id="btnCancelPin" class="btn btn-ghost" style="flex-shrink:0;">Cancel</button>
+        </div>
+        <p id="pairFeedback" class="status-msg"></p>
       </div>
     </div>
 
@@ -172,13 +198,14 @@
         </div>
       </section>
 
-      <!-- Right Column: 4 Clean Tabbed Panels -->
+      <!-- Right Column: 5 Clean Tabbed Panels -->
       <section class="right-col">
-        <div class="tabs tabs-4">
-          <button class="tab-btn active" data-tab="notes">💬 Notes &amp; Daily</button>
-          <button class="tab-btn" data-tab="focus">⏱ Focus &amp; Music</button>
+        <div class="tabs tabs-5">
+          <button class="tab-btn active" data-tab="notes">💬 Notes</button>
+          <button class="tab-btn" data-tab="buddies">🍄 Buddies</button>
+          <button class="tab-btn" data-tab="focus">⏱ Focus</button>
           <button class="tab-btn" data-tab="display">🌙 Display</button>
-          <button class="tab-btn" data-tab="connect">☁ Wi-Fi &amp; Weather</button>
+          <button class="tab-btn" data-tab="connect">☁ Connect</button>
         </div>
 
         <!-- TAB 1: Notes, Scheduled Daily Reminders & Nudges -->
@@ -216,9 +243,9 @@
             <span class="card-title">Scheduled Daily Reminders</span>
             <p class="helper">Repeats every day at your chosen time. Pops up on Sprout and sends a gentle Windows notification.</p>
             <div class="form-row">
-              <input id="inpRemTime" type="time" value="09:00" style="width:128px;flex-shrink:0;" />
+              <input id="inpRemTime" class="input-time" type="time" value="09:00" />
               <input id="inpRemText" type="text" maxlength="80" placeholder="e.g., Take vitamins!" />
-              <button id="btnAddReminder" class="btn btn-primary" style="flex-shrink:0;">+ Add</button>
+              <button id="btnAddReminder" class="btn btn-primary">+ Add</button>
             </div>
             <div id="reminderList" class="reminder-list"></div>
           </div>
@@ -231,9 +258,9 @@
             <p class="helper">Set an upcoming special date to show a cute countdown alternating on Clock view.</p>
             <div class="form-row">
               <input id="inpCountdownLabel" type="text" maxlength="18" placeholder="e.g., Vacation" />
-              <input id="inpCountdownDate" type="date" style="width:152px;flex-shrink:0;" />
-              <button id="btnSaveCountdown" class="btn btn-primary" style="flex-shrink:0;">Save</button>
-              <button id="btnClearCountdown" class="btn btn-ghost" style="flex-shrink:0;">Clear</button>
+              <input id="inpCountdownDate" class="input-date" type="date" />
+              <button id="btnSaveCountdown" class="btn btn-primary">Save</button>
+              <button id="btnClearCountdown" class="btn btn-ghost">Clear</button>
             </div>
           </div>
 
@@ -272,7 +299,56 @@
           </div>
         </div>
 
-        <!-- TAB 2: Cozy Focus / Pomodoro & Windows Now Playing -->
+        <!-- TAB 2: Cube-to-Cube Visits & Nearby Buddies -->
+        <div id="tab-buddies" class="tab-panel">
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">Buddy Visits Over Wi-Fi</span>
+              <span id="visitStatusPill" class="pill-stat">At Home</span>
+            </div>
+            <p class="helper">When multiple Sprout cubes share your home Wi-Fi, they can hop over to visit each other directly (even with PCs turned off!).</p>
+            <div id="visitActiveBox" class="visit-active-box hidden">
+              <div>
+                <strong id="visitActiveTitle">Visiting friend</strong>
+                <div id="visitActiveSub" class="helper" style="margin:2px 0 0;"></div>
+              </div>
+              <button id="btnRecallVisit" class="btn btn-secondary" style="flex-shrink:0;">Call Home</button>
+            </div>
+            <div class="pref-row">
+              <div>
+                <strong>Allow Visits from Neighbors</strong>
+                <p class="helper">Let other Sprouts on your Wi-Fi visit or send berries and waves.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkVisitsEnabled" checked />
+                <span class="slider-switch"></span>
+              </label>
+            </div>
+            <div class="pref-row">
+              <div>
+                <strong>Occasional Auto-Visits</strong>
+                <p class="helper">When both cubes are awake and calm, Sprout occasionally drops in every 45-90 minutes.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkAutoVisits" checked />
+                <span class="slider-switch"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">Nearby Sprouts on Wi-Fi</span>
+              <button id="btnRefreshNeighbors" class="btn btn-secondary">↻ Refresh</button>
+            </div>
+            <div class="form-row" style="margin-bottom:10px;">
+              <input id="inpWaveNote" type="text" maxlength="40" placeholder="Optional short wave note (e.g., Cozy hi!)" />
+            </div>
+            <div id="neighborList" class="device-list"></div>
+          </div>
+        </div>
+
+        <!-- TAB 3: Cozy Focus / Pomodoro & Windows Now Playing -->
         <div id="tab-focus" class="tab-panel">
           <div class="card">
             <div class="card-title-row">
@@ -296,10 +372,10 @@
             <div class="form-row space-between" style="margin-top:12px;">
               <label class="inline-label">
                 Custom mins
-                <input id="inpCustomMins" type="number" min="1" max="120" value="25" style="width:74px;" />
+                <input id="inpCustomMins" class="input-short" type="number" min="1" max="120" value="25" />
               </label>
               <div class="btn-group">
-                <button id="btnStartTimer" class="btn btn-primary">▶ Start Focus</button>
+                <button id="btnStartTimer" class="btn btn-primary">▶ Start</button>
                 <button id="btnPauseTimer" class="btn btn-secondary">⏸ Pause</button>
                 <button id="btnStopTimer" class="btn btn-ghost">■ Stop</button>
               </div>
@@ -435,8 +511,8 @@
                 <option value="11">November</option>
                 <option value="12">December</option>
               </select>
-              <input id="inpBdayDay" type="number" min="0" max="31" value="0" placeholder="Day" style="width:76px;flex-shrink:0;" />
-              <button id="btnSaveBirthday" class="btn btn-secondary" style="flex-shrink:0;">Save</button>
+              <input id="inpBdayDay" class="input-short" type="number" min="0" max="31" value="0" placeholder="Day" />
+              <button id="btnSaveBirthday" class="btn btn-secondary">Save</button>
             </div>
           </div>
 
@@ -451,6 +527,7 @@
                   <option value="1">Toggle Pet / Clock</option>
                   <option value="2">Start / Stop 25m Focus</option>
                   <option value="3">Extra Head Pat</option>
+                  <option value="4">Visit a Nearby Sprout</option>
                 </select>
               </label>
               <label class="field">
@@ -495,8 +572,20 @@
           </div>
         </div>
 
-        <!-- TAB 4: Wi-Fi, Weather, Forecast & Wireless OTA -->
+        <!-- TAB 5: Pairing, Wi-Fi, Weather, Forecast & Wireless OTA -->
         <div id="tab-connect" class="tab-panel">
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">Paired Cube &amp; Device Picker</span>
+              <span id="pairedStateBadge" class="pill-stat">Unpaired</span>
+            </div>
+            <p id="pairedCubeSummary" class="helper">No cube is paired to this PC yet. Click Scan to discover cubes on Wi-Fi or USB.</p>
+            <div class="btn-group">
+              <button id="btnScanCubesConnect" class="btn btn-secondary">↻ Scan / Switch Cube</button>
+              <button id="btnUnpairCube" class="btn btn-ghost hidden">Unpair Cube</button>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-title-row">
               <span class="card-title">Local Weather &amp; NWS Severe Alerts</span>
@@ -517,19 +606,23 @@
               <span class="card-title">One-Click Cube Wi-Fi &amp; Wireless OTA</span>
               <span id="wifiIpBadge" class="pill-stat">USB Only</span>
             </div>
-            <div class="form-grid-2">
-              <label class="field">
-                <span>Wi-Fi Network (SSID)</span>
+            <label class="field">
+              <span>Wi-Fi Network (SSID)</span>
+              <div class="form-row">
                 <input id="inpSsid" type="text" placeholder="Your 2.4 GHz Wi-Fi name" />
-              </label>
-              <label class="field">
-                <span>Wi-Fi Password</span>
+                <button id="btnScanWifi" class="btn btn-secondary">Scan Wi-Fi</button>
+              </div>
+            </label>
+            <div id="wifiScanList" class="wifi-scan-list hidden"></div>
+            <label class="field" style="margin-top:10px;">
+              <span>Wi-Fi Password</span>
+              <div class="form-row">
                 <input id="inpWifiPass" type="password" placeholder="Wi-Fi password" />
-              </label>
-            </div>
+                <button id="btnSaveWifi" class="btn btn-primary">Save &amp; Connect</button>
+              </div>
+            </label>
             <div class="form-row" style="margin-top:10px;">
-              <button id="btnSaveWifi" class="btn btn-primary">Save &amp; Connect Cube</button>
-              <input id="inpManualIp" type="text" placeholder="Manual IP (e.g. 172.16.21.196)" />
+              <input id="inpManualIp" type="text" placeholder="Manual IP fallback (e.g. 172.16.21.196)" />
               <button id="btnSaveManualIp" class="btn btn-secondary">Use IP</button>
             </div>
             <div class="divider"></div>
@@ -555,9 +648,9 @@
                 3) Plug USB-C in for 1 sec &amp; release (screen stays dark) · 4) Pick your COM port and click Flash!
               </p>
               <div class="form-row">
-                <select id="selUsbPort" style="flex:1;"></select>
+                <select id="selUsbPort"></select>
                 <button id="btnRefreshPorts" class="btn btn-secondary" title="Refresh COM ports">↻</button>
-                <button id="btnUsbFlash" class="btn btn-primary">🔌 Flash Cube via USB</button>
+                <button id="btnUsbFlash" class="btn btn-primary">🔌 Flash via USB</button>
               </div>
               <p id="flashFeedback" class="status-msg"></p>
             </details>
@@ -566,7 +659,17 @@
           <div class="card">
             <div class="card-title-row">
               <span class="card-title">Windows App Preferences</span>
-              <span id="appVersionPill" class="pill-stat">v1.1.2</span>
+              <span id="appVersionPill" class="pill-stat">v1.2.0</span>
+            </div>
+            <div class="pref-row">
+              <div>
+                <strong>Auto-Update App &amp; Cube from GitHub</strong>
+                <p class="helper">Checks GitHub on launch and every 4 hours, quietly updating your paired cube and app when idle.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkAutoUpdate" checked />
+                <span class="slider-switch"></span>
+              </label>
             </div>
             <div class="pref-row">
               <div>

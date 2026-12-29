@@ -13,7 +13,7 @@
 #define TOUCH_PIN 32
 #endif
 
-#define FW_VERSION "1.1.2"
+#define FW_VERSION "1.2.0"
 #define DEVICE_HOSTNAME "sprout"
 #define SCREEN_W 240
 #define SCREEN_H 240
@@ -98,6 +98,25 @@ enum class BubbleKind : uint8_t {
     Love = 3
 };
 
+enum class VisitState : uint8_t {
+    Home = 0,
+    Away = 1,
+    Hosting = 2
+};
+
+struct PeerInfo {
+    char id[13] = "";
+    char name[20] = "";
+    char ip[20] = "";
+    char fw[12] = "";
+    ThemeId theme = ThemeId::Classic;
+    AccessoryPref acc = AccessoryPref::None;
+    bool visitsEnabled = true;
+    bool busy = false;
+    bool paired = false;
+    unsigned long lastSeenMs = 0;
+};
+
 struct SproutConfig {
     char name[20] = "Sprout";
     ScreenMode mode = ScreenMode::Pet;
@@ -122,8 +141,12 @@ struct SproutConfig {
     AccessoryPref accessory = AccessoryPref::Seasonal;
     uint8_t bdayMonth = 0;         // 0 = disabled, 1..12
     uint8_t bdayDay = 0;           // 1..31
-    uint8_t doubleTapAction = 0;   // 0=cycle_views, 1=toggle_clock, 2=focus_25, 3=pet
+    uint8_t doubleTapAction = 0;   // 0=cycle_views, 1=toggle_clock, 2=focus_25, 3=pet, 4=visit_neighbor
     uint8_t longPressAction = 0;   // 0=sleep, 1=focus_25, 2=potions
+    char pairToken[33] = "";       // 32-hex-char secret token; empty = unpaired
+    char pairedHost[32] = "";      // Paired PC name
+    bool visitsEnabled = true;     // Allow cube-to-cube visits & social messages
+    bool autoVisits = true;        // Occasionally auto-visit calm neighbors
 };
 
 struct SproutRuntime {
@@ -204,6 +227,41 @@ struct SproutRuntime {
     char ipStr[20] = "";
     uint32_t eventSeq = 0;
     char lastEvent[24] = "boot";
+
+    // Hardware identity (derived from ESP32 Wi-Fi STA MAC)
+    char deviceId[13] = "";        // 6 lowercase hex chars from MAC[3..5]
+    char macStr[18] = "";
+    char hostname[24] = "sprout";  // sprout-xxxxxx
+
+    // 6-digit PIN pairing runtime
+    bool pairingActive = false;
+    char pairPin[7] = "";
+    unsigned long pairStartMs = 0;
+    unsigned long pairDurMs = 0;
+    uint8_t pairFailCount = 0;
+    unsigned long pairLockUntilMs = 0;
+    char pairRequestHost[32] = "";
+
+    // Physical hold-to-unpair progress bar (0..100)
+    uint8_t unpairHoldPct = 0;
+
+    // Cube-to-cube visit runtime
+    VisitState visitState = VisitState::Home;
+    unsigned long visitStartMs = 0;
+    unsigned long visitDurMs = 0;
+    char peerId[13] = "";
+    char peerName[20] = "";
+    char peerIp[20] = "";
+    ThemeId peerTheme = ThemeId::Classic;
+    AccessoryPref peerAcc = AccessoryPref::None;
+    uint16_t visitSharedPats = 0;
+    unsigned long lastVisitEndMs = 0;
+    unsigned long nextAutoVisitMs = 0;
+
+    // Discovered peer cache (fixed POD array, zero heap)
+    static constexpr int MAX_PEERS = 6;
+    PeerInfo peers[MAX_PEERS];
+    uint8_t peerCount = 0;
 };
 
 inline bool isSpanActive(unsigned long now, unsigned long startMs, unsigned long durMs) {
@@ -293,6 +351,14 @@ inline const char* bubbleKindToName(BubbleKind k) {
         case BubbleKind::Stretch: return "stretch";
         case BubbleKind::Love: return "love";
         default: return "note";
+    }
+}
+
+inline const char* visitStateToName(VisitState v) {
+    switch (v) {
+        case VisitState::Away: return "away";
+        case VisitState::Hosting: return "hosting";
+        default: return "home";
     }
 }
 

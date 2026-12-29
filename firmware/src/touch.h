@@ -11,7 +11,8 @@ enum class TouchEvent : uint8_t {
     None = 0,
     SingleTap = 1,
     DoubleTap = 2,
-    LongPress = 3
+    LongPress = 3,
+    ExtraLongPress = 4
 };
 
 class TouchButton {
@@ -106,6 +107,7 @@ public:
             _pressed = true;
             _pressStartMs = now;
             _holdFired = false;
+            _extraHoldFired = false;
 
             // Second press within 480ms of first tap's release = instant DoubleTap!
             if (_pendingTap && (now - _lastTapMs <= 480)) {
@@ -134,6 +136,14 @@ public:
             return TouchEvent::None;
         }
 
+        // Extra-long press (8000 ms) triggers physical unpair recovery
+        if (_pressed && !_extraHoldFired && (now - _pressStartMs >= 8000UL)) {
+            _extraHoldFired = true;
+            _holdFired = true;
+            _pendingTap = false;
+            return TouchEvent::ExtraLongPress;
+        }
+
         // Long press detection (700 ms)
         if (_pressed && !_holdFired && (now - _pressStartMs >= 700)) {
             _holdFired = true;
@@ -157,6 +167,14 @@ public:
         }
 
         return TouchEvent::None;
+    }
+
+    uint8_t holdResetProgress() const {
+        if (!_pressed || _extraHoldFired) return 0;
+        unsigned long held = millis() - _pressStartMs;
+        if (held < 3000UL) return 0;
+        if (held >= 8000UL) return 100;
+        return (uint8_t)(((held - 3000UL) * 100UL) / 5000UL);
     }
 
     uint16_t rawValue() const { return _lastRaw; }
@@ -210,6 +228,7 @@ private:
     uint16_t _lastRaw = 0;
     bool _pressed = false;
     bool _holdFired = false;
+    bool _extraHoldFired = false;
     bool _pendingTap = false;
     bool _suppressUntilRelease = false;
     unsigned long _pressStartMs = 0;

@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from typing import Any
 import requests
 import serial.tools.list_ports
 
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.2.0"
 GITHUB_REPO = "krystakae/sprout-desk-buddy"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -97,7 +98,7 @@ def download_file(url: str, dest: Path, timeout: float = 60.0) -> Path:
     )
     r.raise_for_status()
     dest.parent.mkdir(parents=True, exist_ok=True)
-    part_path = dest.with_suffix(dest.suffix + ".part")
+    part_path = dest.with_name(f"{dest.name}.{os.getpid()}.{int(time.time() * 1000)}.part")
     raw_len = r.headers.get("Content-Length")
     expected_len = int(raw_len) if (raw_len and raw_len.isdigit() and int(raw_len) > 0) else None
     written = 0
@@ -111,8 +112,25 @@ def download_file(url: str, dest: Path, timeout: float = 60.0) -> Path:
             raise IOError("Downloaded file is empty.")
         if expected_len is not None and written != expected_len:
             raise IOError(f"Download truncated ({written}/{expected_len} bytes).")
-        os.replace(part_path, dest)
-        return dest
+
+        last_exc: Exception | None = None
+        for attempt in range(6):
+            try:
+                os.replace(part_path, dest)
+                return dest
+            except (PermissionError, OSError) as exc:
+                last_exc = exc
+                time.sleep(0.15 * (attempt + 1))
+
+        # Fallback if dest is locked by AV or another process handle (e.g. WinError 5/32)
+        alt_dest = dest.with_name(f"{dest.stem}_{os.getpid()}_{int(time.time())}{dest.suffix}")
+        try:
+            os.replace(part_path, alt_dest)
+            return alt_dest
+        except Exception:
+            if last_exc is not None:
+                raise last_exc
+            raise
     except Exception:
         try:
             if part_path.exists():
@@ -122,7 +140,7 @@ def download_file(url: str, dest: Path, timeout: float = 60.0) -> Path:
         raise
 
 
-def apply_windows_exe_update(exe_url: str) -> dict[str, Any]:
+def apply_windows_exe_update(exe_url: str, launch_minimized: bool = False) -> dict[str, Any]:
     """Download updated Sprout.exe and spawn a tiny Windows self-replace + relaunch helper."""
     if not getattr(sys, "frozen", False):
         return {
@@ -137,6 +155,7 @@ def apply_windows_exe_update(exe_url: str) -> dict[str, Any]:
     tmp_dir.mkdir(parents=True, exist_ok=True)
     new_exe = tmp_dir / "Sprout_new.exe"
     bat_path = tmp_dir / "apply_update.cmd"
+    launch_args = " --minimized" if launch_minimized else ""
 
     try:
         download_file(exe_url, new_exe, timeout=90.0)
@@ -158,7 +177,7 @@ def apply_windows_exe_update(exe_url: str) -> dict[str, Any]:
             "  set /A RETRIES+=1\r\n"
             "  if %RETRIES% LSS 10 goto moveloop\r\n"
             ")\r\n"
-            f'start "" "{current_exe}"\r\n'
+            f'start "" "{current_exe}"{launch_args}\r\n'
             'del "%~f0"\r\n'
         )
         bat_path.write_text(script, encoding="utf-8")

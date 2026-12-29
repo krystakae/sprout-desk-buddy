@@ -5,6 +5,7 @@ import ctypes
 import json
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -188,19 +189,37 @@ def main() -> None:
         if not quitting["flag"] and api.minimize_to_tray:
             window_visible["flag"] = False
             api.set_ui_visible(False)
-            try:
-                window.evaluate_js("window.setPreviewPaused && window.setPreviewPaused(true);")
-            except Exception:
-                pass
-            window.hide()
-            return False  # Keep running in system tray
+
+            def _hide_to_tray() -> None:
+                time.sleep(0.03)
+                if window_visible["flag"] or quitting["flag"]:
+                    return
+                try:
+                    window.hide()
+                except Exception:
+                    pass
+                try:
+                    window.evaluate_js("window.setPreviewPaused && window.setPreviewPaused(true);")
+                except Exception:
+                    pass
+
+            threading.Thread(target=_hide_to_tray, daemon=True).start()
+            return False  # Cancel close and keep running in system tray
+
         quitting["flag"] = True
-        api.stop()
-        if tray_ref:
+
+        def _shutdown_bg() -> None:
             try:
-                tray_ref[0].stop()
+                api.stop()
             except Exception:
                 pass
+            if tray_ref:
+                try:
+                    tray_ref[0].stop()
+                except Exception:
+                    pass
+
+        threading.Thread(target=_shutdown_bg, daemon=True).start()
         return True
 
     window.events.closing += on_closing

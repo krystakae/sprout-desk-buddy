@@ -205,8 +205,14 @@ function formatShortTime(h, m, use24h) {
 }
 
 let state = {
-  connection: { transport: "disconnected", connected: false },
+  connection: { transport: "disconnected", connected: false, paired: false, paired_device_id: "", auth_lost: false },
+  pairing: { paired: false, device_id: "", name: "Sprout", hostname: "", auth_lost: false },
+  discovered_cubes: [],
+  neighbors: [],
   device: {
+    device_id: "", hostname: "", paired: false, paired_host: "", pairing_active: false,
+    visits_enabled: true, auto_visits: true, visit_state: "home",
+    peer_id: "", peer_name: "", peer_theme: "classic", peer_acc: "none", visit_rem_sec: 0,
     name: "Sprout", mode: "pet", theme: "classic", mood: "auto",
     time_preview: "auto", accessory: "seasonal", active_accessory: "beanie",
     sleeping: false, auto_sleep: true, wake_min: 450, sleep_min: 1350,
@@ -226,7 +232,7 @@ let state = {
   },
   settings: {
     ui_theme: "dark", minimize_to_tray: true, win_notifications: true, now_playing_enabled: true,
-    on_air_enabled: true, game_quiet_enabled: true,
+    on_air_enabled: true, game_quiet_enabled: true, auto_update_enabled: true,
     countdown_label: "", countdown_date: "", birthday_mmdd: "", outfits: [],
     manual_ip: "", city: "", nudge_enabled: false, nudge_interval_min: 60, nudge_kind: "alternate",
     reminders: [],
@@ -235,17 +241,21 @@ let state = {
   now_playing: { playing: false, title: "", artist: "" },
   on_air: { active: false, app: "", mic: false, cam: false },
   system_stats: { cpu: 0, ram: 0, gpu: -1, fullscreen: false, game_name: "" },
-  release: { current_version: "1.1.2", latest_version: "1.1.2", update_available: false },
+  release: { current_version: "1.2.0", latest_version: "1.2.0", update_available: false },
   usb_ports: [],
-  app_version: "1.1.2",
-  target_fw_version: "1.1.2",
+  app_version: "1.2.0",
+  target_fw_version: "1.2.0",
   cube_update_available: false,
   ota_bin_exists: true,
+  auto_update_enabled: true,
   start_with_windows: false,
 };
 let updateBannerDismissed = false;
 let updateDrawerOpen = false;
 let otaInProgress = false;
+let pairPickerOpen = false;
+let pairBannerDismissed = false;
+let activePairTarget = null; // { device_id, name, ip, usb_port }
 
 let localHearts = [];
 let localHappyUntil = 0;
@@ -311,9 +321,19 @@ function applyState(next) {
   } else if (next.recent_event === "timer_done") {
     spawnPreviewHearts(7);
     showToast("Focus complete! Great job!");
+  } else if (next.recent_event === "auth_lost") {
+    pairBannerDismissed = false;
+    showToast("Cube pairing was reset. Please pair again.");
+  } else if (next.recent_event === "visit_arrived") {
+    showToast("A Sprout buddy stopped by to visit!");
+  } else if (next.recent_event === "visit_end") {
+    showToast("Visit finished!");
   }
   state = {
     connection: next.connection || state.connection,
+    pairing: next.pairing || state.pairing,
+    discovered_cubes: next.discovered_cubes ?? state.discovered_cubes,
+    neighbors: next.neighbors ?? state.neighbors,
     device: { ...state.device, ...(next.device || {}) },
     settings: { ...state.settings, ...(next.settings || {}) },
     forecast: next.forecast ?? state.forecast,
@@ -326,6 +346,7 @@ function applyState(next) {
     target_fw_version: next.target_fw_version ?? state.target_fw_version,
     cube_update_available: next.cube_update_available ?? state.cube_update_available,
     ota_bin_exists: next.ota_bin_exists ?? state.ota_bin_exists,
+    auto_update_enabled: next.auto_update_enabled ?? state.auto_update_enabled,
     start_with_windows: next.start_with_windows ?? state.start_with_windows,
   };
   renderControls();
@@ -337,6 +358,8 @@ let _lastRemindersSig = "";
 let _lastForecastSig = "";
 let _lastPortsSig = "";
 let _lastOutfitsSig = "";
+let _lastDiscoveredSig = "";
+let _lastNeighborsSig = "";
 let _gradCacheKey = "";
 let _gradCacheObj = null;
 let previewPaused = false;
@@ -362,19 +385,241 @@ function renderControls() {
   // Connection Badge
   const badge = document.getElementById("connBadge");
   const lbl = document.getElementById("connLabel");
+  const pInfo = state.pairing || {};
+  const pairedId = pInfo.device_id || "";
+  const pairedName = pInfo.name || d.name || "Sprout";
   badge.className = "conn-badge " + (c.transport || "disconnected");
-  if (c.transport === "usb") {
-    lbl.textContent = `USB · ${c.usb_port || "Connected"}`;
+  if (!pInfo.paired) {
+    lbl.textContent = "Unpaired · Pair a Cube";
+  } else if (pInfo.auth_lost) {
+    lbl.textContent = "Pairing Reset · Pair Again";
+  } else if (c.transport === "usb") {
+    lbl.textContent = `USB · ${c.usb_port || "Connected"}${pairedId ? ` (${pairedId})` : ""}`;
   } else if (c.transport === "wifi") {
-    lbl.textContent = `Wi-Fi · ${c.wifi_host || "sprout.local"}`;
+    lbl.textContent = `Wi-Fi · ${pairedName}${pairedId ? ` (${pairedId})` : ""}`;
   } else {
-    lbl.textContent = "Disconnected · Searching...";
+    lbl.textContent = `Searching for ${pairedName}${pairedId ? ` (${pairedId})` : ""}...`;
+  }
+
+  // Pairing Banner & Connect-tab Paired Cube Card
+  const showPairBanner = pairPickerOpen || ((!pInfo.paired || Boolean(pInfo.auth_lost)) && !pairBannerDismissed);
+  document.getElementById("pairingBanner").classList.toggle("hidden", !showPairBanner);
+  const pTitle = document.getElementById("pairingBannerTitle");
+  const pSub = document.getElementById("pairingBannerSub");
+  if (pInfo.auth_lost) {
+    pTitle.textContent = "Cube Pairing Was Reset";
+    pSub.textContent = "Your cube is no longer paired to this PC. Scan and pair it again with a 6-digit PIN.";
+  } else if (pInfo.paired) {
+    pTitle.textContent = "Switch or Discover Sprout Cubes";
+    pSub.textContent = "Currently paired to " + pairedName + (pairedId ? " (" + pairedId + ")" : "") + ". Unpair first to link a different cube.";
+  } else {
+    pTitle.textContent = "Pair Your Sprout Cube";
+    pSub.textContent = "Each cube links 1-to-1 to one PC with a 6-digit PIN shown on its screen so multiple cubes never conflict.";
+  }
+
+  const pStateBadge = document.getElementById("pairedStateBadge");
+  const pSummary = document.getElementById("pairedCubeSummary");
+  const btnUnpair = document.getElementById("btnUnpairCube");
+  if (pInfo.paired) {
+    pStateBadge.textContent = pInfo.auth_lost ? "Auth Lost" : ("ID: " + pairedId);
+    pSummary.textContent = `Paired with ${pairedName} (${pInfo.hostname || ("sprout-" + pairedId + ".local")}). Other PCs cannot control or OTA this cube.`;
+    btnUnpair.classList.remove("hidden");
+  } else {
+    pStateBadge.textContent = "Unpaired";
+    pSummary.textContent = "No cube is paired to this PC yet. Click Scan to discover cubes on Wi-Fi or USB.";
+    btnUnpair.classList.add("hidden");
+  }
+
+  // Discovered cubes list (memoized)
+  const devListEl = document.getElementById("pairingDeviceList");
+  const discovered = state.discovered_cubes || [];
+  const dSig = JSON.stringify([Boolean(pInfo.paired), pairedId, discovered]);
+  if (dSig !== _lastDiscoveredSig) {
+    _lastDiscoveredSig = dSig;
+    if (discovered.length === 0) {
+      devListEl.innerHTML = `<div class="helper" style="margin:2px 0 0;">No Sprout cubes discovered yet. Click "Scan Wi-Fi &amp; USB" above (make sure your cube is powered on).</div>`;
+    } else {
+      devListEl.innerHTML = discovered.map((cube) => {
+        const swatchCol = rgbCss((PALETTES[cube.theme] || PALETTES.classic).capMain);
+        const subParts = [];
+        if (cube.device_id) subParts.push(`ID: ${cube.device_id}`);
+        if (cube.fw) subParts.push(`v${cube.fw}`);
+        if (cube.ip) subParts.push(cube.ip);
+        if (cube.usb_port) subParts.push(`USB ${cube.usb_port}`);
+        const badgeHtml = cube.legacy
+          ? `<span class="pill-stat badge-warn">Legacy v1.1.x</span>`
+          : (cube.is_paired_to_me
+              ? `<span class="pill-stat badge-ok">Paired to this PC</span>`
+              : (cube.paired ? `<span class="pill-stat badge-warn">Paired to another PC</span>` : `<span class="pill-stat">Unpaired</span>`));
+        let actionsHtml = "";
+        if (cube.legacy) {
+          if (cube.ip) {
+            actionsHtml += `<button class="btn btn-primary btn-legacy-ota" data-ip="${escapeHtml(cube.ip)}">Update to Pair</button>`;
+          } else {
+            actionsHtml += `<span class="helper" style="margin:0;">Use USB Flasher below</span>`;
+          }
+        } else if (cube.is_paired_to_me) {
+          actionsHtml += `<span class="helper" style="margin:0;">Active</span>`;
+        } else if (!cube.paired && !pInfo.paired) {
+          actionsHtml += `<button class="btn btn-primary btn-start-pair" data-id="${escapeHtml(cube.device_id)}" data-name="${escapeHtml(cube.name)}" data-ip="${escapeHtml(cube.ip)}" data-usb="${escapeHtml(cube.usb_port)}">Pair</button>`;
+        } else if (cube.paired && cube.usb_port) {
+          actionsHtml += `<button class="btn btn-secondary btn-usb-reset" data-usb="${escapeHtml(cube.usb_port)}" data-name="${escapeHtml(cube.name)}">Reset Pairing (USB)</button>`;
+        }
+        return `
+          <div class="device-row">
+            <div class="device-meta">
+              <span class="swatch" style="background:${swatchCol}"></span>
+              <div class="device-text">
+                <strong>${escapeHtml(cube.name || "Sprout")}</strong>
+                <span class="device-sub">${escapeHtml(subParts.join(" · "))}</span>
+              </div>
+              ${badgeHtml}
+            </div>
+            <div class="btn-group">${actionsHtml}</div>
+          </div>`;
+      }).join("");
+
+      devListEl.querySelectorAll(".btn-start-pair").forEach((b) => {
+        b.addEventListener("click", () => startPairFlow({
+          device_id: b.dataset.id || "",
+          name: b.dataset.name || "Sprout",
+          ip: b.dataset.ip || "",
+          usb_port: b.dataset.usb || "",
+        }));
+      });
+      devListEl.querySelectorAll(".btn-usb-reset").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const fb = document.getElementById("pairFeedback");
+          showToast(`Resetting pairing on ${b.dataset.usb}...`);
+          const res = await apiCall("usb_reset_pairing", b.dataset.usb);
+          if (res && res.usb_reset_result && res.usb_reset_result.ok) {
+            showToast("Pairing reset! Click Pair to link it.");
+          } else {
+            const errMsg = (res && res.usb_reset_result && res.usb_reset_result.error) || "USB reset failed.";
+            if (fb) fb.textContent = errMsg;
+            showToast(errMsg);
+          }
+        });
+      });
+      devListEl.querySelectorAll(".btn-legacy-ota").forEach((b) => {
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          showToast(`Upgrading legacy cube at ${b.dataset.ip}... (~20s)`);
+          try {
+            const res = await apiCall("ota_update_legacy", b.dataset.ip);
+            if (res && res.ok) {
+              showToast(res.ota_message || "Legacy cube upgraded! Click Pair.");
+            } else {
+              showToast((res && res.error) || "Legacy OTA failed.");
+            }
+          } finally {
+            b.disabled = false;
+          }
+        });
+      });
+    }
+  }
+
+  // Buddy Visits status & controls
+  const vState = d.visit_state || "home";
+  const vPill = document.getElementById("visitStatusPill");
+  const vBox = document.getElementById("visitActiveBox");
+  const vTitle = document.getElementById("visitActiveTitle");
+  const vSub = document.getElementById("visitActiveSub");
+  const btnRecall = document.getElementById("btnRecallVisit");
+  if (vState === "away") {
+    vPill.textContent = `Visiting ${d.peer_name || "friend"}`;
+    vTitle.textContent = `${d.name || "Sprout"} is visiting ${d.peer_name || "a friend"}!`;
+    vSub.textContent = d.visit_rem_sec > 0 ? `Returns in ~${d.visit_rem_sec}s (or tap cube / click Call Home)` : "Tap cube or click Call Home to return";
+    btnRecall.textContent = "Call Home";
+    vBox.classList.remove("hidden");
+  } else if (vState === "hosting") {
+    vPill.textContent = `Hosting ${d.peer_name || "friend"}`;
+    vTitle.textContent = `${d.peer_name || "A friend"} is visiting!`;
+    vSub.textContent = d.visit_rem_sec > 0 ? `Pet the cube for shared hearts! (~${d.visit_rem_sec}s left)` : "Pet the cube for shared hearts!";
+    btnRecall.textContent = "Send Home";
+    vBox.classList.remove("hidden");
+  } else {
+    vPill.textContent = "At Home";
+    vBox.classList.add("hidden");
+  }
+  document.getElementById("chkVisitsEnabled").checked = d.visits_enabled !== false;
+  document.getElementById("chkAutoVisits").checked = d.auto_visits !== false;
+
+  // Nearby Sprouts list (memoized)
+  const nbListEl = document.getElementById("neighborList");
+  const neighbors = (state.neighbors && state.neighbors.length > 0) ? state.neighbors : (d.peers || []);
+  const nbSig = JSON.stringify([vState, Boolean(c.connected), neighbors]);
+  if (nbSig !== _lastNeighborsSig) {
+    _lastNeighborsSig = nbSig;
+    if (neighbors.length === 0) {
+      nbListEl.innerHTML = `<div class="helper" style="margin:2px 0 0;">No other Sprout cubes found on Wi-Fi yet. Power on a second cube on the same Wi-Fi and click Refresh!</div>`;
+    } else {
+      nbListEl.innerHTML = neighbors.map((nb) => {
+        const swatchCol = rgbCss((PALETTES[nb.theme] || PALETTES.classic).capMain);
+        const nid = nb.device_id || nb.id || "";
+        const nip = nb.ip || "";
+        const canVisit = Boolean(c.connected) && vState === "home" && nb.visits_enabled !== false && !nb.busy;
+        const canSocial = Boolean(c.connected) && nb.visits_enabled !== false;
+        const stText = nb.visits_enabled === false ? "Visits Off" : (nb.busy ? "Busy" : "Ready");
+        const stClass = (nb.visits_enabled !== false && !nb.busy) ? "badge-ok" : "badge-warn";
+        return `
+          <div class="buddy-row">
+            <div class="device-meta">
+              <span class="swatch" style="background:${swatchCol}"></span>
+              <div class="device-text">
+                <strong>${escapeHtml(nb.name || "Sprout")}</strong>
+                <span class="device-sub">${escapeHtml([nid ? `ID: ${nid}` : "", nip].filter(Boolean).join(" · "))}</span>
+              </div>
+              <span class="pill-stat ${stClass}">${stText}</span>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-primary btn-visit-send" data-id="${escapeHtml(nid)}" data-ip="${escapeHtml(nip)}" data-name="${escapeHtml(nb.name || "Friend")}" ${canVisit ? "" : "disabled"}>Visit</button>
+              <button class="btn btn-secondary btn-visit-treat" data-ip="${escapeHtml(nip)}" data-name="${escapeHtml(nb.name || "Friend")}" ${canSocial ? "" : "disabled"}>🍓 Treat</button>
+              <button class="btn btn-secondary btn-visit-wave" data-ip="${escapeHtml(nip)}" data-name="${escapeHtml(nb.name || "Friend")}" ${canSocial ? "" : "disabled"}>👋 Wave</button>
+            </div>
+          </div>`;
+      }).join("");
+
+      nbListEl.querySelectorAll(".btn-visit-send").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const res = await apiCall("send_visit", b.dataset.id, b.dataset.ip, b.dataset.name, 180);
+          if (res && res.visit_result && res.visit_result.ok === false) {
+            showToast(`Could not visit: ${res.visit_result.error || "busy"}`);
+          } else {
+            showToast(`Sent Sprout to visit ${b.dataset.name}!`);
+          }
+        });
+      });
+      nbListEl.querySelectorAll(".btn-visit-treat").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const res = await apiCall("send_buddy_social", b.dataset.ip, "treat", "");
+          if (res && res.social_result && res.social_result.ok === false) {
+            showToast("Could not send berry right now.");
+          } else {
+            showToast(`Sent a strawberry to ${b.dataset.name}!`);
+          }
+        });
+      });
+      nbListEl.querySelectorAll(".btn-visit-wave").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const note = (document.getElementById("inpWaveNote").value || "").trim();
+          const res = await apiCall("send_buddy_social", b.dataset.ip, "wave", note);
+          if (res && res.social_result && res.social_result.ok === false) {
+            showToast("Could not send wave right now.");
+          } else {
+            document.getElementById("inpWaveNote").value = "";
+            showToast(`Waved at ${b.dataset.name}!`);
+          }
+        });
+      });
+    }
   }
 
   // Quick controls & stats
   const cubeFwPill = document.getElementById("cubeFwPill");
   const cubeFw = d.fw ? String(d.fw) : "";
-  const targetFw = state.target_fw_version || state.app_version || "1.1.2";
+  const targetFw = state.target_fw_version || state.app_version || "1.2.0";
   if (c.connected && cubeFw) {
     if (state.cube_update_available) {
       cubeFwPill.textContent = `Cube v${cubeFw} -> v${targetFw}`;
@@ -524,6 +769,7 @@ function renderControls() {
     "Switch between Sprout's Log Home & Cozy Clock",
     "Start or stop a 25-minute Focus timer",
     "Give Sprout an extra head pat",
+    "Send Sprout to visit a nearby buddy",
   ];
   const lpLabels = [
     "Tuck Sprout into / wake from the mossy log home",
@@ -642,7 +888,8 @@ function renderControls() {
 
   const wifiBadge = document.getElementById("wifiIpBadge");
   if (d.wifi && d.ip) {
-    wifiBadge.textContent = `${d.ip} · sprout.local`;
+    const hn = d.hostname || (d.device_id ? `sprout-${d.device_id}.local` : "sprout.local");
+    wifiBadge.textContent = `${d.ip} · ${hn}`;
     wifiBadge.title = (typeof d.wifi_rssi === "number" && d.wifi_rssi !== 0)
       ? `Signal: ${d.wifi_rssi} dBm | Uptime: ${d.uptime_sec || 0}s`
       : "Connected over Wi-Fi";
@@ -665,8 +912,9 @@ function renderControls() {
   document.getElementById("selNudgeKind").value = s.nudge_kind || "alternate";
   document.getElementById("chkWinNotify").checked = s.win_notifications !== false;
   document.getElementById("chkMinTray").checked = s.minimize_to_tray !== false;
+  document.getElementById("chkAutoUpdate").checked = state.auto_update_enabled !== false;
   document.getElementById("chkAutoStart").checked = Boolean(state.start_with_windows);
-  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.1.2"}`;
+  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.2.0"}`;
 
   // Top-Bar Update Button & GitHub/Cube Update Drawer
   const rel = state.release || {};
@@ -683,7 +931,7 @@ function renderControls() {
   btnInstall.classList.toggle("hidden", !hasAppUpdate);
 
   const bannerText = document.getElementById("updateBannerText");
-  const appVer = state.app_version || "1.1.2";
+  const appVer = state.app_version || "1.2.0";
   if (hasAppUpdate && hasCubeUpdate) {
     bannerText.textContent = `✨ App v${rel.latest_version} & Cube v${targetFw} updates available!`;
   } else if (hasAppUpdate) {
@@ -1860,6 +2108,100 @@ function drawSpeechBubble(d, pal) {
   }
 }
 
+function drawVisitSignpost(cx, baseY, pal, d, anim, mini) {
+  if (mini) {
+    const label = `Visiting ${d.peer_name || "friend"}`;
+    cDraw.fillRoundRect(cx - 72, baseY - 12, 144, 24, 10, [98, 66, 44]);
+    cDraw.drawRoundRect(cx - 72, baseY - 12, 144, 24, 10, [204, 166, 122]);
+    cDraw.drawText(label, cx, baseY, [254, 244, 222], 11.5, "600", "center", "middle");
+    return;
+  }
+  cDraw.fillEllipse(cx, baseY + 34, 18, 5, pal.mossDark);
+  cDraw.fillRoundRect(cx - 4, baseY - 12, 8, 46, 2, [126, 86, 56]);
+  cDraw.drawFastVLine(cx - 2, baseY - 10, 42, [156, 114, 78]);
+  cDraw.fillRoundRect(cx - 46, baseY - 22, 90, 34, 6, [96, 64, 42]);
+  cDraw.fillRoundRect(cx - 44, baseY - 20, 86, 30, 5, [168, 122, 82]);
+  cDraw.fillTriangle(cx + 40, baseY - 18, cx + 56, baseY - 5, cx + 40, baseY + 8, [96, 64, 42]);
+  cDraw.fillTriangle(cx + 39, baseY - 16, cx + 52, baseY - 5, cx + 39, baseY + 6, [168, 122, 82]);
+  cDraw.drawFastHLine(cx - 38, baseY - 18, 72, [214, 178, 136]);
+  cDraw.drawText("Visiting", cx - 2, baseY - 11, [254, 246, 226], 11, "600", "center", "middle");
+  cDraw.drawText(String(d.peer_name || "friend").slice(0, 12), cx - 2, baseY + 2, [254, 226, 142], 11.5, "700", "center", "middle");
+  const hy = baseY - 34 + Math.trunc(Math.sin(anim.tSec * 3.0) * 3.0);
+  drawHeart(cx, hy, 4, pal.heartColor);
+}
+
+function drawSproutVisitor(cx, baseY, vPal, vAcc, anim, mini) {
+  if (mini) {
+    const x = cx;
+    const y = baseY + Math.trunc(Math.sin(anim.tSec * 3.1 + 1.4) * 1.5);
+    cDraw.fillEllipse(x, baseY + 14, 15, 4, vPal.mossDark);
+    cDraw.fillRoundRect(x - 11, y - 5, 22, 18, 7, vPal.stemShadow);
+    cDraw.fillRoundRect(x - 10, y - 6, 20, 18, 7, vPal.stemMain);
+    cDraw.fillEllipse(x, y - 6, 17, 3, vPal.capUnder);
+    cDraw.fillEllipse(x, y - 14, 21, 10, vPal.capDark);
+    cDraw.fillEllipse(x, y - 15, 20, 9, vPal.capMain);
+    cDraw.fillCircle(x - 9, y - 17, 3, vPal.capSpot);
+    cDraw.fillCircle(x + 8, y - 17, 3, vPal.capSpot);
+    cDraw.fillCircle(x, y - 20, 2, vPal.capSpot);
+    cDraw.fillCircle(x - 4, y + 3, 2, vPal.eyeDark);
+    cDraw.fillCircle(x + 4, y + 3, 2, vPal.eyeDark);
+    cDraw.fillEllipse(x - 7, y + 6, 2, 1, vPal.blush);
+    cDraw.fillEllipse(x + 7, y + 6, 2, 1, vPal.blush);
+    cDraw.drawFastHLine(x - 1, y + 7, 3, vPal.eyeDark);
+    return;
+  }
+  const x = cx;
+  const hop = Math.trunc(Math.abs(Math.sin(anim.tSec * 3.6 + 1.2)) * 4.0);
+  const y = baseY - hop;
+  cDraw.fillEllipse(cx, baseY + 26, 22, 6, vPal.mossDark);
+  cDraw.fillEllipse(x - 9, y + 23, 5, 4, vPal.stemShadow);
+  cDraw.fillEllipse(x + 9, y + 23, 5, 4, vPal.stemShadow);
+  cDraw.fillRoundRect(x - 17, y - 9, 34, 31, 12, vPal.stemShadow);
+  cDraw.fillRoundRect(x - 16, y - 10, 32, 29, 11, vPal.stemMain);
+  drawSproutArm(x - 12, y + 8, x - 20, y + 12, 4, vPal);
+  drawSproutArm(x + 12, y + 8, x + 20, y + 12, 4, vPal);
+  cDraw.fillEllipse(x, y - 6, 29, 5, vPal.capUnder);
+  const capY = y - 21;
+  cDraw.fillEllipse(x, capY + 2, 36, 17, vPal.capDark);
+  cDraw.fillEllipse(x, capY, 35, 16, vPal.capMain);
+  cDraw.fillEllipse(x - 5, capY - 7, 16, 6, vPal.capHighlight);
+  cDraw.fillEllipse(x - 18, capY - 1, 6, 4, vPal.capSpot);
+  cDraw.fillEllipse(x + 17, capY - 2, 7, 5, vPal.capSpot);
+  cDraw.fillEllipse(x, capY - 9, 6, 4, vPal.capSpot);
+  if (vAcc && vAcc !== "none") {
+    drawAccessory(x, capY + 4, vAcc, vPal, anim.tSec);
+  }
+  const fy = y + 6;
+  cDraw.fillEllipse(x - 11, fy + 4, 4, 2, vPal.blush);
+  cDraw.fillEllipse(x + 11, fy + 4, 4, 2, vPal.blush);
+  if (anim.isHappy) {
+    cDraw.drawLine(x - 10, fy + 1, x - 7, fy - 3, vPal.eyeDark);
+    cDraw.drawLine(x - 7, fy - 3, x - 4, fy + 1, vPal.eyeDark);
+    cDraw.drawLine(x + 4, fy + 1, x + 7, fy - 3, vPal.eyeDark);
+    cDraw.drawLine(x + 7, fy - 3, x + 10, fy + 1, vPal.eyeDark);
+  } else {
+    cDraw.fillCircle(x - 7, fy, 4, vPal.eyeDark);
+    cDraw.fillCircle(x + 7, fy, 4, vPal.eyeDark);
+    cDraw.drawPixel(x - 8, fy - 1, WHITE);
+    cDraw.drawPixel(x + 6, fy - 1, WHITE);
+  }
+  cDraw.drawFastHLine(x - 3, fy + 6, 6, vPal.eyeDark);
+}
+
+function drawPairingBadge(d, pal) {
+  if (!d.pairing_active) return;
+  cDraw.fillRoundRect(14, 24, 212, 192, 16, [24, 32, 28]);
+  cDraw.drawRoundRect(14, 24, 212, 192, 16, pal.clockAccent);
+  cDraw.fillRoundRect(114, 44, 12, 10, 4, pal.stemMain);
+  cDraw.fillEllipse(120, 42, 13, 6, pal.capMain);
+  cDraw.drawText("Pair with PC", 120, 72, [254, 246, 232], 18, "700", "center", "middle");
+  cDraw.fillRoundRect(30, 92, 180, 46, 12, [40, 52, 46]);
+  cDraw.drawRoundRect(30, 92, 180, 46, 12, pal.mossLight);
+  cDraw.drawText("*** ***", 120, 115, [255, 238, 152], 22, "700", "center", "middle");
+  cDraw.drawText("PIN shown on cube", 120, 158, pal.clockSubtext, 12.5, "600", "center", "middle");
+  cDraw.drawText("Enter code in app", 120, 178, [188, 214, 198], 12, "600", "center", "middle");
+}
+
 function drawPetScene(d, pal, anim, nowMs) {
   // 1. Sky gradient
   drawGradientBg(anim.skyTop, anim.skyBot, 168);
@@ -1983,9 +2325,19 @@ function drawPetScene(d, pal, anim, nowMs) {
     cDraw.fillCircle(kx, ky - 12, fl ? 3 : 2, [255, 196, 72]);
   }
 
-  // 6. Awake Sprout OR Windy fly-away & run-back skit
+  // 6. Awake Sprout OR visiting signpost OR hosting buddy OR Windy skit
   if (!anim.isSleeping) {
-    if (anim.isWindy && !anim.isHappy) {
+    if (d.visit_state === "away") {
+      drawVisitSignpost(78, 178, pal, d, anim, false);
+    } else if (d.visit_state === "hosting") {
+      drawSproutAwake(56, 172, pal, anim, d, false);
+      const vPal = PALETTES[d.peer_theme] || PALETTES.classic;
+      const vAcc = resolveActiveAccessory(d.peer_acc || "none", new Date().getFullYear(), d.month || 1, d.day || 1);
+      drawSproutVisitor(126, 182, vPal, vAcc, anim, false);
+      if (Math.sin(anim.tSec * 1.4) > -0.2) {
+        drawHeart(92, 128 + Math.trunc(Math.sin(anim.tSec * 2.8) * 6.0), 4, pal.heartColor);
+      }
+    } else if (anim.isWindy && !anim.isHappy) {
       const wp = anim.tSec % 6.4;
       if (wp < 1.5) {
         const brace = { ...anim, shiverX: (Math.floor(nowMs / 45) % 2 === 0) ? -2 : 2 };
@@ -2216,6 +2568,7 @@ function drawPetScene(d, pal, anim, nowMs) {
     cDraw.fillRoundRect(SCREEN_W - w - 8, 8, w, 22, 11, pillBg);
     cDraw.drawText(clk, SCREEN_W - Math.trunc(w / 2) - 8, 19, [252, 244, 228], 12.5, "600", "center", "middle");
   }
+  drawPairingBadge(d, pal);
 }
 
 function drawClockScene(d, pal, anim, nowMs, nowDate) {
@@ -2316,12 +2669,20 @@ function drawClockScene(d, pal, anim, nowMs, nowDate) {
     }
   }
 
-  // Bottom mossy meadow strip + mini Sprout
+  // Bottom mossy meadow strip + mini Sprout (or visit signpost / buddy pair)
   cDraw.fillEllipse(120, 234, 150, 34, pal.hillBack);
   cDraw.fillEllipse(120, 240, 155, 28, pal.hillFront);
   cDraw.fillCircle(42, 224, 3, pal.flowerA);
   cDraw.fillCircle(196, 222, 3, pal.flowerB);
-  drawSproutAwake(120, 208, pal, anim, d, true);
+  if (d.visit_state === "away") {
+    drawVisitSignpost(120, 208, pal, d, anim, true);
+  } else if (d.visit_state === "hosting") {
+    drawSproutAwake(94, 208, pal, anim, d, true);
+    const vPal = PALETTES[d.peer_theme] || PALETTES.classic;
+    drawSproutVisitor(146, 208, vPal, d.peer_acc || "none", anim, true);
+  } else {
+    drawSproutAwake(120, 208, pal, anim, d, true);
+  }
 
   // Hearts & speech bubble still work in Clock mode
   const kRainbow = [[248, 114, 132], [254, 214, 108], [132, 224, 146], [126, 206, 250], [214, 158, 250]];
@@ -2333,6 +2694,7 @@ function drawClockScene(d, pal, anim, nowMs, nowDate) {
   if (anim.hasBubble) {
     drawSpeechBubble(d, pal);
   }
+  drawPairingBadge(d, pal);
 }
 
 function drawPotionJar(cx, baseY, label, pct, liqCol, liqHi, tSec, phaseIdx) {
@@ -2384,7 +2746,15 @@ function drawPotionsScene(d, pal, anim, nowMs) {
   drawPotionJar(192, 146, "GPU", gpu, [152, 108, 224], [208, 182, 250], anim.tSec, 2);
   cDraw.fillEllipse(120, 234, 150, 34, pal.hillBack);
   cDraw.fillEllipse(120, 240, 155, 28, pal.hillFront);
-  drawSproutAwake(120, 208, pal, anim, d, true);
+  if (d.visit_state === "away") {
+    drawVisitSignpost(120, 208, pal, d, anim, true);
+  } else if (d.visit_state === "hosting") {
+    drawSproutAwake(94, 208, pal, anim, d, true);
+    const vPal = PALETTES[d.peer_theme] || PALETTES.classic;
+    drawSproutVisitor(146, 208, vPal, d.peer_acc || "none", anim, true);
+  } else {
+    drawSproutAwake(120, 208, pal, anim, d, true);
+  }
   const kRainbow = [[248, 114, 132], [254, 214, 108], [132, 224, 146], [126, 206, 250], [214, 158, 250]];
   for (let i = 0; i < localHearts.length; i++) {
     const h = localHearts[i];
@@ -2394,6 +2764,7 @@ function drawPotionsScene(d, pal, anim, nowMs) {
   if (anim.hasBubble) {
     drawSpeechBubble(d, pal);
   }
+  drawPairingBadge(d, pal);
 }
 
 function drawPreviewLoop(nowMs) {
@@ -2443,12 +2814,34 @@ const _OFFLINE_SAFE_METHODS = new Set([
   "get_state", "reconnect", "set_ui_theme", "set_minimize_to_tray",
   "set_windows_notifications", "set_now_playing_enabled", "set_on_air_enabled",
   "set_game_quiet_enabled", "set_birthday", "set_countdown", "save_outfit", "apply_outfit", "delete_outfit",
-  "set_start_with_windows",
+  "set_start_with_windows", "set_auto_update_enabled",
+  "scan_cubes", "start_pairing", "confirm_pairing", "cancel_pairing",
+  "unpair_cube", "usb_reset_pairing", "ota_update_legacy",
   "set_manual_ip", "check_updates", "install_app_update", "refresh_usb_ports",
-  "flash_cube_first_time", "ota_update_firmware", "lookup_and_set_location",
+  "flash_cube_first_time", "ota_update_firmware", "scan_wifi", "lookup_and_set_location",
   "refresh_weather", "add_reminder", "toggle_reminder", "delete_reminder",
   "save_nudge_settings",
 ]);
+
+async function startPairFlow(target) {
+  activePairTarget = target;
+  const box = document.getElementById("pinEntryBox");
+  const lbl = document.getElementById("pinTargetLabel");
+  const inp = document.getElementById("inpPairPin");
+  const fb = document.getElementById("pairFeedback");
+  lbl.textContent = `Enter the 6-digit PIN shown on ${target.name}${target.device_id ? ` (${target.device_id})` : ""}`;
+  inp.value = "";
+  fb.textContent = "Requesting pairing PIN on cube...";
+  box.classList.remove("hidden");
+  const res = await apiCall("start_pairing", target.device_id, target.ip, target.usb_port);
+  const pr = res && res.pair_result;
+  if (pr && pr.ok) {
+    fb.textContent = "Look at the cube screen and enter the 6-digit code.";
+    inp.focus();
+  } else {
+    fb.textContent = (pr && pr.error) || "Could not start pairing on cube.";
+  }
+}
 
 async function apiCall(method, ...args) {
   if (!window.pywebview || !window.pywebview.api) return null;
@@ -2925,7 +3318,53 @@ function wireEvents() {
     showToast("Weather refreshed!");
   });
 
-  // Wi-Fi setup
+  // Wi-Fi scan & setup
+  document.getElementById("btnScanWifi").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const fb = document.getElementById("wifiFeedback");
+    const listEl = document.getElementById("wifiScanList");
+    btn.disabled = true;
+    fb.textContent = "Scanning for 2.4 GHz Wi-Fi networks...";
+    try {
+      const res = await apiCall("scan_wifi");
+      if (res && res.ok && Array.isArray(res.networks) && res.networks.length > 0) {
+        const src = res.source === "cube" ? "cube" : "Windows";
+        listEl.innerHTML = res.networks.map((n) => {
+          const ssid = String(n.ssid || "");
+          const rssi = typeof n.rssi === "number" ? `${n.rssi} dBm` : "";
+          const lock = n.secure ? "Locked" : "Open";
+          const band = n.band_24 ? "2.4 GHz" : "5 GHz";
+          return `<button type="button" class="wifi-net-btn" data-ssid="${escapeHtml(ssid)}">
+            <span>${escapeHtml(ssid)}</span>
+            <span class="wifi-net-meta">
+              <span class="pill-stat ${n.band_24 ? "badge-ok" : "badge-warn"}">${band}</span>
+              <span>${lock}${rssi ? " · " + rssi : ""}</span>
+            </span>
+          </button>`;
+        }).join("");
+        listEl.classList.remove("hidden");
+        listEl.querySelectorAll(".wifi-net-btn").forEach((nb) => {
+          nb.addEventListener("click", () => {
+            const chosen = nb.dataset.ssid || "";
+            document.getElementById("inpSsid").value = chosen;
+            listEl.classList.add("hidden");
+            document.getElementById("inpWifiPass").focus();
+            showToast(`Selected ${chosen}`);
+          });
+        });
+        fb.textContent = res.source === "cube"
+          ? `Found ${res.networks.length} 2.4 GHz networks from cube.`
+          : `Found ${res.networks.length} networks from Windows (pick a 2.4 GHz network).`;
+      } else {
+        listEl.classList.add("hidden");
+        listEl.innerHTML = "";
+        fb.textContent = (res && res.error) || "No Wi-Fi networks found.";
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   document.getElementById("btnSaveWifi").addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     const ssid = document.getElementById("inpSsid").value.trim();
@@ -2938,7 +3377,7 @@ function wireEvents() {
       const res = await apiCall("setup_wifi", ssid, pass);
       const wr = res && res.wifi_setup_result;
       if (wr && wr.connected) {
-        fb.textContent = `Connected! Cube IP: ${wr.ip} (sprout.local)`;
+        fb.textContent = `Connected! Cube IP: ${wr.ip} (${wr.hostname || "sprout.local"})`;
         showToast("Sprout connected to Wi-Fi!");
       } else {
         fb.textContent = "Could not connect. Check your 2.4 GHz SSID & password.";
@@ -2954,9 +3393,129 @@ function wireEvents() {
     showToast(ip ? `Trying ${ip}...` : "Manual IP cleared");
   });
 
+  // Pairing & Buddy Visit events
+  const closePairingBanner = async () => {
+    if (activePairTarget) {
+      await apiCall("cancel_pairing", activePairTarget.device_id, activePairTarget.ip, activePairTarget.usb_port);
+      activePairTarget = null;
+    }
+    document.getElementById("pinEntryBox").classList.add("hidden");
+    document.getElementById("pairFeedback").textContent = "";
+    pairPickerOpen = false;
+    pairBannerDismissed = true;
+    renderControls();
+  };
+  const runScanCubes = async (openBanner = false) => {
+    if (openBanner) {
+      pairPickerOpen = true;
+      pairBannerDismissed = false;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    renderControls();
+    showToast("Scanning Wi-Fi & USB for Sprout cubes...");
+    await apiCall("scan_cubes");
+  };
+  document.getElementById("btnScanCubes").addEventListener("click", () => runScanCubes(false));
+  document.getElementById("btnScanCubesConnect").addEventListener("click", () => runScanCubes(true));
+  document.getElementById("btnClosePairing").addEventListener("click", closePairingBanner);
+  const connBadgeEl = document.getElementById("connBadge");
+  connBadgeEl.addEventListener("click", () => runScanCubes(true));
+  connBadgeEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      runScanCubes(true);
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!document.getElementById("pairingBanner").classList.contains("hidden")) {
+        closePairingBanner();
+      } else if (updateDrawerOpen) {
+        updateDrawerOpen = false;
+        updateBannerDismissed = true;
+        renderControls();
+      }
+    }
+  });
+
+  document.getElementById("btnConfirmPin").addEventListener("click", async () => {
+    if (!activePairTarget) return;
+    const pin = (document.getElementById("inpPairPin").value || "").replace(/\D/g, "");
+    const fb = document.getElementById("pairFeedback");
+    if (pin.length !== 6) {
+      fb.textContent = "Please enter all 6 digits.";
+      return;
+    }
+    fb.textContent = "Verifying PIN...";
+    const res = await apiCall(
+      "confirm_pairing",
+      activePairTarget.device_id,
+      activePairTarget.ip,
+      activePairTarget.usb_port,
+      pin
+    );
+    const pr = res && res.pair_result;
+    if (pr && pr.ok) {
+      activePairTarget = null;
+      pairPickerOpen = false;
+      document.getElementById("pinEntryBox").classList.add("hidden");
+      document.getElementById("inpPairPin").value = "";
+      fb.textContent = "";
+      showToast(`Paired with ${pr.name || "Sprout"}!`);
+      renderControls();
+    } else {
+      if (pr && pr.code === "already_paired") {
+        fb.textContent = "Cube is already paired. Click Reset Pairing (USB) or hold the top pad for 8 seconds.";
+      } else {
+        fb.textContent = (pr && pr.error) || "Incorrect PIN. Try again.";
+      }
+    }
+  });
+  document.getElementById("inpPairPin").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      document.getElementById("btnConfirmPin").click();
+    }
+  });
+  document.getElementById("btnCancelPin").addEventListener("click", async () => {
+    if (activePairTarget) {
+      await apiCall("cancel_pairing", activePairTarget.device_id, activePairTarget.ip, activePairTarget.usb_port);
+    }
+    activePairTarget = null;
+    document.getElementById("pinEntryBox").classList.add("hidden");
+    document.getElementById("pairFeedback").textContent = "";
+  });
+  document.getElementById("btnUnpairCube").addEventListener("click", async () => {
+    await apiCall("unpair_cube");
+    pairPickerOpen = true;
+    pairBannerDismissed = false;
+    showToast("Cube unpaired! Ready to pair a cube.");
+    renderControls();
+  });
+
+  const saveVisits = () => apiCall(
+    "set_visits_settings",
+    document.getElementById("chkVisitsEnabled").checked,
+    document.getElementById("chkAutoVisits").checked
+  );
+  document.getElementById("chkVisitsEnabled").addEventListener("change", saveVisits);
+  document.getElementById("chkAutoVisits").addEventListener("change", saveVisits);
+  document.getElementById("btnRecallVisit").addEventListener("click", async () => {
+    await apiCall("recall_visit");
+    showToast("Calling Sprout back home!");
+  });
+  document.getElementById("btnRefreshNeighbors").addEventListener("click", async () => {
+    showToast("Refreshing nearby Sprouts...");
+    await apiCall("scan_cubes");
+  });
+
   // Desktop preferences
   document.getElementById("chkWinNotify").addEventListener("change", (e) => apiCall("set_windows_notifications", e.target.checked));
   document.getElementById("chkMinTray").addEventListener("change", (e) => apiCall("set_minimize_to_tray", e.target.checked));
+  document.getElementById("chkAutoUpdate").addEventListener("change", async (e) => {
+    await apiCall("set_auto_update_enabled", e.target.checked);
+    showToast(e.target.checked ? "Quiet GitHub auto-updates enabled" : "Manual updates only");
+  });
   document.getElementById("chkAutoStart").addEventListener("change", async (e) => {
     await apiCall("set_start_with_windows", e.target.checked);
     showToast(e.target.checked ? "Will start with Windows" : "Removed from Windows startup");
@@ -2982,5 +3541,8 @@ window.addEventListener("DOMContentLoaded", () => {
 });
 
 window.addEventListener("pywebviewready", async () => {
-  await apiCall("get_state");
+  const st = await apiCall("get_state");
+  if (st && st.pairing && !st.pairing.paired) {
+    await apiCall("scan_cubes");
+  }
 });

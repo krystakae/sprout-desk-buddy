@@ -21,17 +21,35 @@ if (-not $SkipFirmware) {
 
 $buildDir = Join-Path $projDir "firmware\.pio\build\nmtv154"
 $fwBin = Join-Path $buildDir "firmware.bin"
-$bootApp0 = Join-Path $env:USERPROFILE ".platformio\packages\framework-arduinoespressif32\tools\partitions\boot_app0.bin"
-$esptool = Join-Path $env:USERPROFILE ".platformio\packages\tool-esptool\esptool.exe"
+$bootApp0 = Get-ChildItem (Join-Path $env:USERPROFILE ".platformio\packages") -Directory -Filter "framework-arduinoespressif32*" -ErrorAction SilentlyContinue |
+    ForEach-Object { Join-Path $_.FullName "tools\partitions\boot_app0.bin" } |
+    Where-Object { Test-Path $_ } |
+    Select-Object -First 1
+if (-not $bootApp0) {
+    $bootApp0 = Join-Path $env:USERPROFILE ".platformio\packages\framework-arduinoespressif32\tools\partitions\boot_app0.bin"
+}
+
+$esptoolCandidates = @(
+    (Join-Path $env:USERPROFILE ".platformio\packages\tool-esptool\esptool.exe"),
+    (Join-Path $projDir ".venv\Scripts\esptool.exe")
+)
+$esptoolExe = $esptoolCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 
 Copy-Item $fwBin (Join-Path $distDir "sprout-firmware.bin") -Force
 Write-Output "=== Creating Single-File Merged ESP32 Image (0x0) ==="
-& $esptool --chip esp32 merge-bin -o (Join-Path $distDir "sprout-firmware-merged.bin") `
-    --flash-mode dio --flash-freq 40m --flash-size 4MB `
-    0x1000 (Join-Path $buildDir "bootloader.bin") `
-    0x8000 (Join-Path $buildDir "partitions.bin") `
-    0xe000 $bootApp0 `
-    0x10000 $fwBin
+$mergeArgs = @(
+    "--chip", "esp32", "merge-bin", "-o", (Join-Path $distDir "sprout-firmware-merged.bin"),
+    "--flash-mode", "dio", "--flash-freq", "40m", "--flash-size", "4MB",
+    "0x1000", (Join-Path $buildDir "bootloader.bin"),
+    "0x8000", (Join-Path $buildDir "partitions.bin"),
+    "0xe000", $bootApp0,
+    "0x10000", $fwBin
+)
+if ($esptoolExe) {
+    & $esptoolExe @mergeArgs
+} else {
+    & $vpy -m esptool @mergeArgs
+}
 if ($LASTEXITCODE -ne 0) { throw "esptool merge-bin failed" }
 
 # 2. Build Standalone Windowless Windows Sprout.exe via PyInstaller
@@ -48,6 +66,7 @@ Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
     --add-data "$(Join-Path $projDir 'app\ui');ui" `
     --add-data "$(Join-Path $projDir 'app\sprout.ico');." `
     --add-data "$(Join-Path $distDir 'sprout-firmware.bin');." `
+    --add-data "$(Join-Path $distDir 'sprout-firmware-merged.bin');." `
     --hidden-import "winrt.windows.media.control" `
     --hidden-import "winrt.windows.foundation" `
     --hidden-import "pystray._win32" `
@@ -72,6 +91,7 @@ if ($Install) {
     $installedExe = Join-Path $installDir "Sprout.exe"
     Copy-Item (Join-Path $distDir "Sprout.exe") $installedExe -Force
     Copy-Item (Join-Path $distDir "sprout-firmware.bin") (Join-Path $installDir "sprout-firmware.bin") -Force
+    Copy-Item (Join-Path $distDir "sprout-firmware-merged.bin") (Join-Path $installDir "sprout-firmware-merged.bin") -Force
     Copy-Item (Join-Path $projDir "app\sprout.ico") (Join-Path $installDir "sprout.ico") -Force
 
     $wsh = New-Object -ComObject WScript.Shell

@@ -1255,6 +1255,176 @@ private:
     }
 
     // --- SCENE 1: Sprout's Cozy Cottagecore Log-Home Scene ---
+    // --- Visiting Signpost (when Sprout is away visiting a buddy) ---
+    void drawVisitSignpost(BandCanvas& c, int cx, int baseY, const ThemePalette& pal, const SproutRuntime& rt, const FrameAnim& anim, bool mini = false) {
+        if (mini) {
+            char buf[32];
+            snprintf(buf, sizeof(buf), "Visiting %s", rt.peerName[0] ? rt.peerName : "friend");
+            c.fillRoundRect(cx - 72, baseY - 12, 144, 24, 10, rgb565(98, 66, 44));
+            c.drawRoundRect(cx - 72, baseY - 12, 144, 24, 10, rgb565(204, 166, 122));
+            c.s.setTextDatum(MC_DATUM);
+            c.s.setTextColor(rgb565(254, 244, 222));
+            c.drawString(buf, cx, baseY, 2);
+            return;
+        }
+        // Wooden post planted in meadow grass
+        c.fillEllipse(cx, baseY + 34, 18, 5, pal.mossDark);
+        c.fillRoundRect(cx - 4, baseY - 12, 8, 46, 2, rgb565(126, 86, 56));
+        c.drawFastVLine(cx - 2, baseY - 10, 42, rgb565(156, 114, 78));
+        // Pointed wooden sign board
+        uint16_t boardDark = rgb565(96, 64, 42);
+        uint16_t boardMain = rgb565(168, 122, 82);
+        uint16_t boardTrim = rgb565(214, 178, 136);
+        c.fillRoundRect(cx - 46, baseY - 22, 90, 34, 6, boardDark);
+        c.fillRoundRect(cx - 44, baseY - 20, 86, 30, 5, boardMain);
+        c.fillTriangle(cx + 40, baseY - 18, cx + 56, baseY - 5, cx + 40, baseY + 8, boardDark);
+        c.fillTriangle(cx + 39, baseY - 16, cx + 52, baseY - 5, cx + 39, baseY + 6, boardMain);
+        c.drawFastHLine(cx - 38, baseY - 18, 72, boardTrim);
+        c.s.setTextDatum(MC_DATUM);
+        c.s.setTextColor(rgb565(254, 246, 226));
+        c.drawString("Visiting", cx - 2, baseY - 11, 2);
+        c.s.setTextColor(rgb565(254, 226, 142));
+        char nm[14];
+        strncpy(nm, rt.peerName[0] ? rt.peerName : "friend", sizeof(nm) - 1);
+        nm[sizeof(nm) - 1] = '\0';
+        c.drawString(nm, cx - 2, baseY + 2, 2);
+        // Tiny bobbing heart above signpost
+        int hy = baseY - 34 + (int)(sinf(anim.tSec * 3.0f) * 3.0f);
+        drawHeart(c, cx, hy, 4, pal.heartColor);
+    }
+
+    // --- Visiting Buddy Sprite (uses visitor's real theme & hat!) ---
+    void drawSproutVisitor(BandCanvas& c, int cx, int baseY, const ThemePalette& vPal, AccessoryPref vAcc, const FrameAnim& anim, bool mini = false) {
+        if (mini) {
+            int x = cx;
+            int y = baseY + (int)(sinf(anim.tSec * 3.1f + 1.4f) * 1.5f);
+            c.fillEllipse(x, baseY + 14, 15, 4, vPal.mossDark);
+            c.fillRoundRect(x - 11, y - 5, 22, 18, 7, vPal.stemShadow);
+            c.fillRoundRect(x - 10, y - 6, 20, 18, 7, vPal.stemMain);
+            c.fillEllipse(x, y - 6, 17, 3, vPal.capUnder);
+            c.fillEllipse(x, y - 14, 21, 10, vPal.capDark);
+            c.fillEllipse(x, y - 15, 20, 9, vPal.capMain);
+            c.fillCircle(x - 9, y - 17, 3, vPal.capSpot);
+            c.fillCircle(x + 8, y - 17, 3, vPal.capSpot);
+            c.fillCircle(x, y - 20, 2, vPal.capSpot);
+            c.fillCircle(x - 4, y + 3, 2, vPal.eyeDark);
+            c.fillCircle(x + 4, y + 3, 2, vPal.eyeDark);
+            c.fillEllipse(x - 7, y + 6, 2, 1, vPal.blush);
+            c.fillEllipse(x + 7, y + 6, 2, 1, vPal.blush);
+            c.drawFastHLine(x - 1, y + 7, 3, vPal.eyeDark);
+            return;
+        }
+        // ~0.78 scale buddy with phase-offset bounce, real cap colors & hat!
+        int x = cx;
+        int hop = (int)(fabsf(sinf(anim.tSec * 3.6f + 1.2f)) * 4.0f);
+        int y = baseY - hop;
+        c.fillEllipse(cx, baseY + 26, 22, 6, vPal.mossDark);
+        c.fillEllipse(x - 9, y + 23, 5, 4, vPal.stemShadow);
+        c.fillEllipse(x + 9, y + 23, 5, 4, vPal.stemShadow);
+        c.fillRoundRect(x - 17, y - 9, 34, 31, 12, vPal.stemShadow);
+        c.fillRoundRect(x - 16, y - 10, 32, 29, 11, vPal.stemMain);
+        drawSproutArm(c, x - 12, y + 8, x - 20, y + 12, 4, vPal);
+        drawSproutArm(c, x + 12, y + 8, x + 20, y + 12, 4, vPal);
+        c.fillEllipse(x, y - 6, 29, 5, vPal.capUnder);
+        int capY = y - 21;
+        c.fillEllipse(x, capY + 2, 36, 17, vPal.capDark);
+        c.fillEllipse(x, capY, 35, 16, vPal.capMain);
+        c.fillEllipse(x - 5, capY - 7, 16, 6, vPal.capHighlight);
+        c.fillEllipse(x - 18, capY - 1, 6, 4, vPal.capSpot);
+        c.fillEllipse(x + 17, capY - 2, 7, 5, vPal.capSpot);
+        c.fillEllipse(x, capY - 9, 6, 4, vPal.capSpot);
+        if (vAcc != AccessoryPref::None) {
+            drawAccessory(c, x, capY + 4, vAcc, vPal, anim.tSec);
+        }
+        int fy = y + 6;
+        c.fillEllipse(x - 11, fy + 4, 4, 2, vPal.blush);
+        c.fillEllipse(x + 11, fy + 4, 4, 2, vPal.blush);
+        if (anim.isHappy) {
+            c.drawLine(x - 10, fy + 1, x - 7, fy - 3, vPal.eyeDark);
+            c.drawLine(x - 7, fy - 3, x - 4, fy + 1, vPal.eyeDark);
+            c.drawLine(x + 4, fy + 1, x + 7, fy - 3, vPal.eyeDark);
+            c.drawLine(x + 7, fy - 3, x + 10, fy + 1, vPal.eyeDark);
+        } else {
+            c.fillCircle(x - 7, fy, 4, vPal.eyeDark);
+            c.fillCircle(x + 7, fy, 4, vPal.eyeDark);
+            c.drawPixel(x - 8, fy - 1, 0xFFFF);
+            c.drawPixel(x + 6, fy - 1, 0xFFFF);
+        }
+        c.drawFastHLine(x - 3, fy + 6, 6, vPal.eyeDark);
+    }
+
+    // --- 6-Digit PIN Pairing Modal Overlay ---
+    void drawPairingOverlay(BandCanvas& c, const SproutRuntime& rt, const ThemePalette& pal, unsigned long now) {
+        if (!rt.pairingActive || !isSpanActive(now, rt.pairStartMs, rt.pairDurMs)) return;
+        c.fillRoundRect(14, 24, 212, 192, 16, rgb565(24, 32, 28));
+        c.drawRoundRect(14, 24, 212, 192, 16, pal.clockAccent);
+        c.drawRoundRect(15, 25, 210, 190, 15, pal.clockAccent);
+
+        c.fillRoundRect(114, 44, 12, 10, 4, pal.stemMain);
+        c.fillEllipse(120, 42, 13, 6, pal.capMain);
+        c.fillCircle(115, 41, 2, pal.capSpot);
+        c.fillCircle(125, 41, 2, pal.capSpot);
+
+        c.s.setTextDatum(MC_DATUM);
+        c.s.setTextColor(rgb565(254, 246, 232));
+        c.drawString("Pair with PC", 120, 68, 4);
+
+        char pinBuf[10];
+        if (strlen(rt.pairPin) == 6) {
+            snprintf(pinBuf, sizeof(pinBuf), "%c%c%c %c%c%c",
+                     rt.pairPin[0], rt.pairPin[1], rt.pairPin[2],
+                     rt.pairPin[3], rt.pairPin[4], rt.pairPin[5]);
+        } else {
+            strncpy(pinBuf, "------", sizeof(pinBuf) - 1);
+            pinBuf[sizeof(pinBuf) - 1] = '\0';
+        }
+        c.fillRoundRect(30, 86, 180, 48, 12, rgb565(40, 52, 46));
+        c.drawRoundRect(30, 86, 180, 48, 12, pal.mossLight);
+        c.s.setTextColor(rgb565(255, 238, 152));
+        c.drawString(pinBuf, 120, 111, 4);
+
+        c.s.setTextColor(pal.clockSubtext);
+        c.drawString("Enter code in app", 120, 152, 2);
+        if (rt.pairRequestHost[0] != '\0') {
+            char hbuf[26];
+            snprintf(hbuf, sizeof(hbuf), "PC: %.20s", rt.pairRequestHost);
+            c.s.setTextColor(rgb565(188, 214, 198));
+            c.drawString(hbuf, 120, 170, 2);
+        } else {
+            char idbuf[26];
+            snprintf(idbuf, sizeof(idbuf), "ID: %s", rt.deviceId);
+            c.s.setTextColor(rgb565(188, 214, 198));
+            c.drawString(idbuf, 120, 170, 2);
+        }
+
+        int barW = 168;
+        unsigned long elapsed = now - rt.pairStartMs;
+        float remFrac = (rt.pairDurMs > 0 && elapsed < rt.pairDurMs)
+            ? (1.0f - (float)elapsed / (float)rt.pairDurMs)
+            : 0.0f;
+        int fillW = constrain((int)(barW * remFrac), 0, barW);
+        c.fillRoundRect(36, 192, barW, 8, 4, rgb565(52, 66, 58));
+        if (fillW > 0) {
+            c.fillRoundRect(36, 192, fillW, 8, 4, pal.clockAccent);
+        }
+    }
+
+    // --- Hold-to-Unpair Progress Bar (3s..8s on top pad) ---
+    void drawUnpairHoldBar(BandCanvas& c, const SproutRuntime& rt, const ThemePalette& pal) {
+        if (rt.unpairHoldPct == 0) return;
+        c.fillRoundRect(28, 14, 184, 36, 12, rgb565(36, 26, 28));
+        c.drawRoundRect(28, 14, 184, 36, 12, rgb565(228, 86, 84));
+        c.s.setTextDatum(MC_DATUM);
+        c.s.setTextColor(0xFFFF);
+        c.drawString("Hold to unpair...", 120, 26, 2);
+        int barW = 156;
+        int fillW = constrain((barW * (int)rt.unpairHoldPct) / 100, 0, barW);
+        c.fillRoundRect(42, 37, barW, 6, 3, rgb565(72, 48, 52));
+        if (fillW > 0) {
+            c.fillRoundRect(42, 37, fillW, 6, 3, rgb565(234, 92, 88));
+        }
+    }
+
     void drawPetScene(BandCanvas& c, const SproutConfig& cfg, const SproutRuntime& rt, const ThemePalette& pal, const FrameAnim& anim, unsigned long now) {
         // 1. Sky gradient
         drawGradientBg(c, anim.skyTop, anim.skyBot, 168);
@@ -1384,9 +1554,19 @@ private:
             c.fillCircle(kx, ky - 12, fl ? 3 : 2, rgb565(255, 196, 72));
         }
 
-        // 6. Awake Sprout standing happily in the meadow, OR doing the silly Windy fly-away & run-back skit!
+        // 6. Awake Sprout standing happily in the meadow, OR away signpost, OR hosting a friend, OR Windy skit!
         if (!anim.isSleeping) {
-            if (anim.isWindy && !anim.isHappy) {
+            if (rt.visitState == VisitState::Away) {
+                drawVisitSignpost(c, 78, 178, pal, rt, anim, false);
+            } else if (rt.visitState == VisitState::Hosting) {
+                drawSproutAwake(c, 56, 172, pal, anim, rt, false);
+                AccessoryPref vAcc = resolveActiveAccessory(rt.peerAcc, rt.year, rt.month, rt.day);
+                drawSproutVisitor(c, 126, 182, getThemePalette(rt.peerTheme), vAcc, anim, false);
+                int hy = 128 + (int)(sinf(anim.tSec * 2.8f) * 6.0f);
+                if (sinf(anim.tSec * 1.4f) > -0.2f) {
+                    drawHeart(c, 92, hy, 4, pal.heartColor);
+                }
+            } else if (anim.isWindy && !anim.isHappy) {
                 float wp = fmodf(anim.tSec, 6.4f);
                 if (wp < 1.5f) {
                     FrameAnim brace = anim;
@@ -1641,6 +1821,8 @@ private:
                 c.drawString(clk, SCREEN_W - w / 2 - 8, 19, 2);
             }
         }
+        drawUnpairHoldBar(c, rt, pal);
+        drawPairingOverlay(c, rt, pal, now);
     }
 
     // --- SCENE 2: Cozy Desk Clock & Date Mode ---
@@ -1789,18 +1971,28 @@ private:
             }
         }
 
-        // Bottom mossy meadow strip + mini Sprout!
+        // Bottom mossy meadow strip + mini Sprout (or visit signpost / buddy pair!)
         c.fillEllipse(120, 234, 150, 34, pal.hillBack);
         c.fillEllipse(120, 240, 155, 28, pal.hillFront);
         c.fillCircle(42, 224, 3, pal.flowerA);
         c.fillCircle(196, 222, 3, pal.flowerB);
-        drawSproutAwake(c, 120, 208, pal, anim, rt, true);
+        if (rt.visitState == VisitState::Away) {
+            drawVisitSignpost(c, 120, 208, pal, rt, anim, true);
+        } else if (rt.visitState == VisitState::Hosting) {
+            drawSproutAwake(c, 94, 208, pal, anim, rt, true);
+            AccessoryPref vAcc = resolveActiveAccessory(rt.peerAcc, rt.year, rt.month, rt.day);
+            drawSproutVisitor(c, 146, 208, getThemePalette(rt.peerTheme), vAcc, anim, true);
+        } else {
+            drawSproutAwake(c, 120, 208, pal, anim, rt, true);
+        }
 
         // Hearts & speech bubble still work in Clock mode!
         drawHeartsBatch(c, pal, anim, now);
         if (anim.hasBubble) {
             drawSpeechBubble(c, rt, pal);
         }
+        drawUnpairHoldBar(c, rt, pal);
+        drawPairingOverlay(c, rt, pal, now);
     }
 
     void drawHeartsBatch(BandCanvas& c, const ThemePalette& pal, const FrameAnim& anim, unsigned long now) {
@@ -1881,12 +2073,22 @@ private:
 
         c.fillEllipse(120, 234, 150, 34, pal.hillBack);
         c.fillEllipse(120, 240, 155, 28, pal.hillFront);
-        drawSproutAwake(c, 120, 208, pal, anim, rt, true);
+        if (rt.visitState == VisitState::Away) {
+            drawVisitSignpost(c, 120, 208, pal, rt, anim, true);
+        } else if (rt.visitState == VisitState::Hosting) {
+            drawSproutAwake(c, 94, 208, pal, anim, rt, true);
+            AccessoryPref vAcc = resolveActiveAccessory(rt.peerAcc, rt.year, rt.month, rt.day);
+            drawSproutVisitor(c, 146, 208, getThemePalette(rt.peerTheme), vAcc, anim, true);
+        } else {
+            drawSproutAwake(c, 120, 208, pal, anim, rt, true);
+        }
 
         drawHeartsBatch(c, pal, anim, now);
         if (anim.hasBubble) {
             drawSpeechBubble(c, rt, pal);
         }
+        drawUnpairHoldBar(c, rt, pal);
+        drawPairingOverlay(c, rt, pal, now);
     }
 
     static void formatShortTime(char* buf, size_t len, int h, int m, bool use24h) {

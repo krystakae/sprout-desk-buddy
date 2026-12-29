@@ -2,6 +2,8 @@
 #include <TFT_eSPI.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
+#include <esp_mac.h>
+#include <esp_random.h>
 #include "config.h"
 #include "themes.h"
 #include "touch.h"
@@ -20,10 +22,74 @@ String serialLineBuf;
 bool serialOverflow = false;
 unsigned long lastFrameMs = 0;
 unsigned long lastScheduleCheckMs = 0;
+unsigned long lastPeerScanMs = 0;
+unsigned long lastVisitPatRxMs = 0;
+unsigned long lastSocialRxMs = 0;
+unsigned long lastMdnsSyncMs = 0;
+bool lastMdnsBusy = false;
+
+static constexpr unsigned long PAIR_WINDOW_MS = 90000UL;
+static constexpr unsigned long PAIR_LOCK_MS = 30000UL;
+static constexpr unsigned long DEFAULT_VISIT_MS = 180000UL;
+static constexpr unsigned long AUTO_VISIT_MIN_MS = 2700000UL; // 45 min
+static constexpr unsigned long AUTO_VISIT_MAX_MS = 5400000UL; // 90 min
+static constexpr unsigned long PEER_SCAN_INTERVAL_MS = 600000UL; // 10 min
+
+// --- Constant-time string compare for pairing PIN & token ---
+bool secureStrEq(const char* a, const char* b) {
+    if (!a || !b) return false;
+    size_t la = strlen(a);
+    size_t lb = strlen(b);
+    size_t maxLen = (la > lb) ? la : lb;
+    uint8_t diff = (la == lb) ? 0 : 1;
+    for (size_t i = 0; i < maxLen; i++) {
+        uint8_t ca = (i < la) ? (uint8_t)a[i] : 0;
+        uint8_t cb = (i < lb) ? (uint8_t)b[i] : 0;
+        diff |= (ca ^ cb);
+    }
+    return diff == 0;
+}
+
+bool isPaired() {
+    return cfg.pairToken[0] != '\0';
+}
+
+bool verifyToken(const String& token) {
+    if (!isPaired()) return false;
+    if (token.length() == 0) return false;
+    return secureStrEq(cfg.pairToken, token.c_str());
+}
+
+void sanitizeText(const char* in, char* out, size_t outSize, const char* fallback = "") {
+    size_t j = 0;
+    if (in) {
+        for (size_t i = 0; in[i] != '\0' && j + 1 < outSize; i++) {
+            unsigned char ch = (unsigned char)in[i];
+            if (ch >= 32 && ch <= 126) {
+                out[j++] = (char)ch;
+            }
+        }
+    }
+    out[j] = '\0';
+    while (j > 0 && out[j - 1] == ' ') out[--j] = '\0';
+    if (j == 0 && fallback && fallback[0] != '\0') {
+        strncpy(out, fallback, outSize - 1);
+        out[outSize - 1] = '\0';
+    }
+}
+
+void showBubble(const char* msg, BubbleKind kind, unsigned long durMs) {
+    unsigned long now = millis();
+    strncpy(rt.bubbleText, msg, sizeof(rt.bubbleText) - 1);
+    rt.bubbleText[sizeof(rt.bubbleText) - 1] = '\0';
+    rt.bubbleKind = kind;
+    rt.bubbleStartMs = now;
+    rt.bubbleDurMs = durMs;
+}
 
 // --- Backlight control (active LOW on NM-TV-1.54) ---
 void applyBacklight() {
-    uint8_t pct = rt.sleeping ? cfg.nightDim : cfg.brightness;
+    uint8_t pct = (rt.sleeping && !rt.pairingActive) ? cfg.nightDim : cfg.brightness;
     pct = constrain(pct, 5, 100);
     // Active LOW: 255 = off, 0 = full bright
     uint8_t duty = (uint8_t)(255 - ((pct * 255) / 100));
@@ -70,6 +136,14 @@ void loadConfig() {
     cfg.bdayDay = prefs.getUChar("bdy", 0);
     cfg.doubleTapAction = prefs.getUChar("dtact", 0);
     cfg.longPressAction = prefs.getUChar("lpact", 0);
+    String ptok = prefs.getString("ptok", "");
+    String phost = prefs.getString("phost", "");
+    strncpy(cfg.pairToken, ptok.c_str(), sizeof(cfg.pairToken) - 1);
+    cfg.pairToken[sizeof(cfg.pairToken) - 1] = '\0';
+    strncpy(cfg.pairedHost, phost.c_str(), sizeof(cfg.pairedHost) - 1);
+    cfg.pairedHost[sizeof(cfg.pairedHost) - 1] = '\0';
+    cfg.visitsEnabled = prefs.getBool("ven", true);
+    cfg.autoVisits = prefs.getBool("aven", true);
     prefs.end();
 }
 
@@ -100,7 +174,34 @@ void saveConfig() {
     prefs.putUChar("bdy", cfg.bdayDay);
     prefs.putUChar("dtact", cfg.doubleTapAction);
     prefs.putUChar("lpact", cfg.longPressAction);
+    prefs.putString("ptok", cfg.pairToken);
+    prefs.putString("phost", cfg.pairedHost);
+    prefs.putBool("ven", cfg.visitsEnabled);
+    prefs.putBool("aven", cfg.autoVisits);
     prefs.end();
+}
+
+void savePairingPrefs() {
+    prefs.begin("sprout", false);
+    prefs.putString("ptok", cfg.pairToken);
+    prefs.putString("phost", cfg.pairedHost);
+    prefs.end();
+}
+
+void saveVisitPrefs() {
+    prefs.begin("sprout", false);
+    prefs.putBool("ven", cfg.visitsEnabled);
+    prefs.putBool("aven", cfg.autoVisits);
+    prefs.end();
+}
+
+void initHardwareIdentity() {
+    uint8_t mac[6] = {0};
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    snprintf(rt.deviceId, sizeof(rt.deviceId), "%02x%02x%02x", mac[3], mac[4], mac[5]);
+    snprintf(rt.macStr, sizeof(rt.macStr), "%02X:%02X:%02X:%02X:%02X:%02X",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    snprintf(rt.hostname, sizeof(rt.hostname), "sprout-%s", rt.deviceId);
 }
 
 const char* modeToStr(ScreenMode m) {
@@ -109,27 +210,96 @@ const char* modeToStr(ScreenMode m) {
     return "pet";
 }
 
-void recordEvent(const char* evName) {
+bool isCubeBusyForVisit() {
+    return rt.sleeping ||
+           rt.timerRunning ||
+           rt.onAir ||
+           (rt.alertKind != AlertKind::None) ||
+           rt.pairingActive ||
+           rt.gameQuiet ||
+           (rt.visitState != VisitState::Home);
+}
+
+void recordEvent(const char* evName, bool emitSerial = true) {
     rt.eventSeq++;
     strncpy(rt.lastEvent, evName, sizeof(rt.lastEvent) - 1);
     rt.lastEvent[sizeof(rt.lastEvent) - 1] = '\0';
 
+    if (!emitSerial) return;
+
     JsonDocument doc;
     doc["event"] = evName;
     doc["seq"] = rt.eventSeq;
+    doc["device_id"] = rt.deviceId;
     doc["mode"] = modeToStr(cfg.mode);
     doc["sleeping"] = rt.sleeping;
     doc["pats"] = cfg.pats;
+    doc["paired"] = isPaired();
+    doc["visit_state"] = visitStateToName(rt.visitState);
     String out;
     serializeJson(doc, out);
     Serial.println(out);
 }
 
-String buildStatusJson() {
+String buildPublicInfoJson() {
     JsonDocument doc;
-    doc["event"] = "status";
+    doc["event"] = "info";
+    doc["device_id"] = rt.deviceId;
+    doc["mac"] = rt.macStr;
     doc["name"] = cfg.name;
     doc["fw"] = FW_VERSION;
+    doc["hostname"] = String(rt.hostname) + ".local";
+    doc["ip"] = rt.ipStr;
+    doc["theme"] = themeToName(cfg.theme);
+    doc["accessory"] = accessoryToName(cfg.accessory);
+    doc["paired"] = isPaired();
+    doc["pairing_active"] = rt.pairingActive;
+    doc["visits_enabled"] = cfg.visitsEnabled;
+    doc["busy"] = isCubeBusyForVisit();
+    doc["visit_state"] = visitStateToName(rt.visitState);
+    String out;
+    serializeJson(doc, out);
+    return out;
+}
+
+String buildStatusJson() {
+    unsigned long now = millis();
+    JsonDocument doc;
+    doc["event"] = "status";
+    doc["device_id"] = rt.deviceId;
+    doc["mac"] = rt.macStr;
+    doc["name"] = cfg.name;
+    doc["fw"] = FW_VERSION;
+    doc["paired"] = isPaired();
+    doc["paired_host"] = cfg.pairedHost;
+    doc["pairing_active"] = rt.pairingActive;
+    doc["visits_enabled"] = cfg.visitsEnabled;
+    doc["auto_visits"] = cfg.autoVisits;
+    doc["visit_state"] = visitStateToName(rt.visitState);
+    doc["peer_id"] = rt.peerId;
+    doc["peer_name"] = rt.peerName;
+    doc["peer_theme"] = themeToName(rt.peerTheme);
+    doc["peer_acc"] = accessoryToName(rt.peerAcc);
+    uint32_t visitRemSec = 0;
+    if (rt.visitState != VisitState::Home && isSpanActive(now, rt.visitStartMs, rt.visitDurMs)) {
+        visitRemSec = (uint32_t)((rt.visitDurMs - (now - rt.visitStartMs)) / 1000UL);
+    }
+    doc["visit_rem_sec"] = visitRemSec;
+    JsonArray peersArr = doc["peers"].to<JsonArray>();
+    for (uint8_t i = 0; i < rt.peerCount; i++) {
+        const PeerInfo& p = rt.peers[i];
+        JsonObject po = peersArr.add<JsonObject>();
+        po["id"] = p.id;
+        po["name"] = p.name;
+        po["ip"] = p.ip;
+        po["fw"] = p.fw;
+        po["theme"] = themeToName(p.theme);
+        po["acc"] = accessoryToName(p.acc);
+        po["visits_enabled"] = p.visitsEnabled;
+        po["busy"] = p.busy;
+        po["paired"] = p.paired;
+    }
+
     doc["mode"] = modeToStr(cfg.mode);
     doc["theme"] = themeToName(cfg.theme);
     doc["mood"] = moodToName(rt.moodOverride);
@@ -160,10 +330,10 @@ String buildStatusJson() {
     doc["event_days"] = rt.eventDays;
     doc["wifi"] = rt.wifiConnected;
     doc["wifi_rssi"] = rt.wifiConnected ? WiFi.RSSI() : 0;
-    doc["uptime_sec"] = (uint32_t)(millis() / 1000UL);
+    doc["uptime_sec"] = (uint32_t)(now / 1000UL);
     doc["ssid"] = cfg.wifiSsid;
     doc["ip"] = rt.ipStr;
-    doc["hostname"] = DEVICE_HOSTNAME ".local";
+    doc["hostname"] = String(rt.hostname) + ".local";
     doc["city"] = cfg.city;
     doc["weather_valid"] = rt.weatherValid;
     doc["weather_code"] = rt.weatherCode;
@@ -178,7 +348,6 @@ String buildStatusJson() {
     doc["weekday"] = rt.weekday;
     doc["month"] = rt.month;
     doc["day"] = rt.day;
-    unsigned long now = millis();
     bool bubbleActive = (rt.bubbleText[0] != '\0') && isSpanActive(now, rt.bubbleStartMs, rt.bubbleDurMs);
     doc["bubble_active"] = bubbleActive;
     doc["bubble_kind"] = bubbleKindToName(rt.bubbleKind);
@@ -209,7 +378,161 @@ String buildStatusJson() {
     return out;
 }
 
+void clearVisitState() {
+    rt.visitState = VisitState::Home;
+    rt.visitStartMs = 0;
+    rt.visitDurMs = 0;
+    rt.peerId[0] = '\0';
+    rt.peerName[0] = '\0';
+    rt.peerIp[0] = '\0';
+    rt.visitSharedPats = 0;
+    rt.lastVisitEndMs = millis();
+    net.updateMdnsTxt();
+}
+
+void scheduleNextAutoVisit() {
+    unsigned long span = AUTO_VISIT_MAX_MS - AUTO_VISIT_MIN_MS;
+    unsigned long offset = (span > 0) ? (esp_random() % span) : 0;
+    rt.nextAutoVisitMs = millis() + AUTO_VISIT_MIN_MS + offset;
+}
+
+void endCurrentVisit(bool notifyPeer, bool emitSerial = true) {
+    if (rt.visitState == VisitState::Home) return;
+    bool wasAway = (rt.visitState == VisitState::Away);
+    char savedPeerName[20];
+    strncpy(savedPeerName, rt.peerName, sizeof(savedPeerName) - 1);
+    savedPeerName[sizeof(savedPeerName) - 1] = '\0';
+    char savedPeerIp[20];
+    strncpy(savedPeerIp, rt.peerIp, sizeof(savedPeerIp) - 1);
+    savedPeerIp[sizeof(savedPeerIp) - 1] = '\0';
+    uint16_t savedSharedPats = rt.visitSharedPats;
+
+    if (notifyPeer && savedPeerIp[0] != '\0') {
+        JsonDocument body;
+        body["from_id"] = rt.deviceId;
+        body["from_name"] = cfg.name;
+        body["shared_pats"] = savedSharedPats;
+        String payload, reply;
+        serializeJson(body, payload);
+        if (net.postPeerJson(savedPeerIp, "/api/visit/leave", payload, &reply) && wasAway) {
+            JsonDocument rep;
+            if (deserializeJson(rep, reply) == DeserializationError::Ok) {
+                int bonus = min(25, max(0, rep["shared_pats"] | 0));
+                if (bonus > 0) {
+                    cfg.pats += (uint32_t)bonus;
+                    prefs.begin("sprout", false);
+                    prefs.putUInt("pats", cfg.pats);
+                    prefs.end();
+                }
+            }
+        }
+    }
+
+    clearVisitState();
+    scheduleNextAutoVisit();
+
+    char msg[64];
+    if (wasAway) {
+        snprintf(msg, sizeof(msg), "Back from %s's!", savedPeerName[0] ? savedPeerName : "friend");
+        renderer.triggerHearts(78, 134, 4);
+    } else {
+        snprintf(msg, sizeof(msg), "Bye %s!", savedPeerName[0] ? savedPeerName : "friend");
+    }
+    showBubble(msg, BubbleKind::Love, 4500UL);
+    recordEvent("visit_end", emitSerial);
+}
+
+bool startVisitToPeer(const char* targetId, const char* targetIp, const char* targetName, uint32_t durSec, String& errOut, bool emitSerial = true) {
+    if (!cfg.visitsEnabled) {
+        errOut = "visits_disabled";
+        return false;
+    }
+    if (!rt.wifiConnected) {
+        errOut = "wifi_offline";
+        return false;
+    }
+    if (isCubeBusyForVisit()) {
+        errOut = "cube_busy";
+        return false;
+    }
+    if (!targetIp || targetIp[0] == '\0') {
+        errOut = "missing_peer_ip";
+        return false;
+    }
+
+    uint32_t clampedDur = constrain(durSec, 30, 600);
+    JsonDocument body;
+    body["from_id"] = rt.deviceId;
+    body["from_name"] = cfg.name;
+    body["from_theme"] = themeToName(cfg.theme);
+    body["from_acc"] = accessoryToName(cfg.accessory);
+    body["duration_sec"] = clampedDur;
+    String payload, reply;
+    serializeJson(body, payload);
+
+    if (!net.postPeerJson(targetIp, "/api/visit/arrive", payload, &reply)) {
+        errOut = "peer_rejected_or_unreachable";
+        return false;
+    }
+
+    char cleanName[20] = "";
+    sanitizeText(targetName, cleanName, sizeof(cleanName), "friend");
+    JsonDocument rep;
+    if (deserializeJson(rep, reply) == DeserializationError::Ok) {
+        const char* rName = rep["host_name"] | "";
+        if (rName[0] != '\0') sanitizeText(rName, cleanName, sizeof(cleanName), "friend");
+        const char* rId = rep["host_id"] | "";
+        if (rId[0] != '\0') targetId = rId;
+        const char* rTheme = rep["host_theme"] | "";
+        if (rTheme[0] != '\0') rt.peerTheme = themeFromName(rTheme);
+        const char* rAcc = rep["host_acc"] | "";
+        if (rAcc[0] != '\0') rt.peerAcc = accessoryFromName(rAcc);
+    }
+
+    rt.visitState = VisitState::Away;
+    rt.visitStartMs = millis();
+    rt.visitDurMs = (unsigned long)clampedDur * 1000UL;
+    strncpy(rt.peerId, targetId ? targetId : "", sizeof(rt.peerId) - 1);
+    rt.peerId[sizeof(rt.peerId) - 1] = '\0';
+    strncpy(rt.peerName, cleanName, sizeof(rt.peerName) - 1);
+    rt.peerName[sizeof(rt.peerName) - 1] = '\0';
+    strncpy(rt.peerIp, targetIp, sizeof(rt.peerIp) - 1);
+    rt.peerIp[sizeof(rt.peerIp) - 1] = '\0';
+    rt.visitSharedPats = 0;
+
+    char msg[64];
+    snprintf(msg, sizeof(msg), "Visiting %s!", rt.peerName);
+    showBubble(msg, BubbleKind::Love, 3800UL);
+    net.updateMdnsTxt();
+    recordEvent("visit_start", emitSerial);
+    return true;
+}
+
+void triggerResetPairing(bool announceEvent, bool emitSerial = true) {
+    if (rt.visitState != VisitState::Home) {
+        endCurrentVisit(true, emitSerial);
+    }
+    cfg.pairToken[0] = '\0';
+    cfg.pairedHost[0] = '\0';
+    rt.pairingActive = false;
+    rt.pairPin[0] = '\0';
+    rt.pairDurMs = 0;
+    rt.pairFailCount = 0;
+    rt.pairRequestHost[0] = '\0';
+    savePairingPrefs();
+    showBubble("Pairing reset!", BubbleKind::Note, 4500UL);
+    net.updateMdnsTxt();
+    if (announceEvent) {
+        recordEvent("pairing_reset", emitSerial);
+    }
+}
+
 void triggerPetReaction(bool fromTouch) {
+    if (fromTouch && rt.visitState == VisitState::Away) {
+        endCurrentVisit(true);
+        return;
+    }
+
     unsigned long now = millis();
     rt.happyStartMs = now;
     rt.happyDurMs = 3200UL;
@@ -226,8 +549,19 @@ void triggerPetReaction(bool fromTouch) {
     if (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) {
         renderer.triggerHearts(120, 188, visuallySleeping ? 2 : 5);
     } else if (visuallySleeping) {
-        // Gentle sleepy heart above log home doorway!
         renderer.triggerHearts(178, 152, 2);
+    } else if (rt.visitState == VisitState::Hosting) {
+        renderer.triggerHearts(56, 134, 3);
+        renderer.triggerHearts(126, 148, 3);
+        rt.visitSharedPats++;
+        if (rt.peerIp[0] != '\0') {
+            JsonDocument pbody;
+            pbody["from_id"] = rt.deviceId;
+            pbody["from_name"] = cfg.name;
+            String ppayload;
+            serializeJson(pbody, ppayload);
+            net.postPeerJson(rt.peerIp, "/api/visit/pat", ppayload);
+        }
     } else {
         renderer.triggerHearts(78, 134, 5);
     }
@@ -241,10 +575,8 @@ bool isScheduledSleepTime() {
     if (!rt.timeValid) return false;
     uint16_t curMin = rt.hour * 60 + rt.minute;
     if (cfg.sleepMin > cfg.wakeMin) {
-        // Normal schedule e.g. wake 7:30 (450), sleep 22:30 (1350)
         return (curMin >= cfg.sleepMin || curMin < cfg.wakeMin);
     } else {
-        // Overnight shift schedule e.g. wake 10:00 (600), sleep 01:00 (60)
         return (curMin >= cfg.sleepMin && curMin < cfg.wakeMin);
     }
 }
@@ -256,6 +588,9 @@ void saveQuickPrefs(bool modeChanged, bool themeChanged, bool accChanged) {
     if (themeChanged) prefs.putUChar("theme", (uint8_t)cfg.theme);
     if (accChanged) prefs.putUChar("acc", (uint8_t)cfg.accessory);
     prefs.end();
+    if (themeChanged || accChanged) {
+        net.updateMdnsTxt();
+    }
 }
 
 void clearWakeAnimations() {
@@ -286,7 +621,6 @@ void updateSleepSchedule() {
         return;
     }
     if (schedSleep != rt.lastScheduledSleep) {
-        // Crossing a schedule boundary clears manual override and stale daytime previews at bedtime
         rt.lastScheduledSleep = schedSleep;
         rt.manualSleepOverride = false;
         rt.sleeping = schedSleep;
@@ -305,30 +639,490 @@ void updateSleepSchedule() {
     }
 }
 
+// --- 6-Digit PIN Pairing Handler ---
+String handlePairAction(const String& action, const String& rawBody, int& httpStatus, bool fromUsb = false) {
+    unsigned long now = millis();
+    JsonDocument doc;
+    if (rawBody.length() > 0) {
+        deserializeJson(doc, rawBody);
+    }
+
+    if (action == "start") {
+        if (isPaired()) {
+            httpStatus = 409;
+            return "{\"ok\":false,\"code\":\"already_paired\",\"error\":\"Cube is already paired. Unpair first.\"}";
+        }
+        if (rt.pairLockUntilMs > 0 && (long)(rt.pairLockUntilMs - now) > 0) {
+            httpStatus = 429;
+            return "{\"ok\":false,\"code\":\"locked\",\"error\":\"Too many attempts. Please wait 30 seconds.\"}";
+        }
+        uint32_t pinNum = esp_random() % 1000000UL;
+        snprintf(rt.pairPin, sizeof(rt.pairPin), "%06lu", (unsigned long)pinNum);
+        sanitizeText(doc["host"] | "", rt.pairRequestHost, sizeof(rt.pairRequestHost), "");
+        rt.pairingActive = true;
+        rt.pairStartMs = now;
+        rt.pairDurMs = PAIR_WINDOW_MS;
+        rt.pairFailCount = 0;
+        applyBacklight();
+        if (rt.visitState != VisitState::Home) {
+            endCurrentVisit(true, !fromUsb);
+        }
+        net.updateMdnsTxt();
+
+        httpStatus = 200;
+        JsonDocument rep;
+        rep["ok"] = true;
+        rep["device_id"] = rt.deviceId;
+        rep["hostname"] = String(rt.hostname) + ".local";
+        rep["name"] = cfg.name;
+        rep["expires_in"] = (uint32_t)(PAIR_WINDOW_MS / 1000UL);
+        String out;
+        serializeJson(rep, out);
+        return out;
+    }
+
+    if (action == "confirm") {
+        if (isPaired()) {
+            httpStatus = 409;
+            return "{\"ok\":false,\"code\":\"already_paired\",\"error\":\"Cube is already paired.\"}";
+        }
+        if (rt.pairLockUntilMs > 0 && (long)(rt.pairLockUntilMs - now) > 0) {
+            httpStatus = 429;
+            return "{\"ok\":false,\"code\":\"locked\",\"error\":\"Too many attempts. Wait 30 seconds.\"}";
+        }
+        if (!rt.pairingActive || !isSpanActive(now, rt.pairStartMs, rt.pairDurMs)) {
+            rt.pairingActive = false;
+            rt.pairPin[0] = '\0';
+            httpStatus = 400;
+            return "{\"ok\":false,\"code\":\"expired\",\"error\":\"Pairing session expired. Start again.\"}";
+        }
+        const char* submittedPin = doc["pin"] | "";
+        char cleanPin[12] = "";
+        int pj = 0;
+        for (int i = 0; submittedPin[i] != '\0' && pj < 10; i++) {
+            if (submittedPin[i] >= '0' && submittedPin[i] <= '9') {
+                cleanPin[pj++] = submittedPin[i];
+            }
+        }
+        cleanPin[pj] = '\0';
+
+        if (!secureStrEq(rt.pairPin, cleanPin)) {
+            rt.pairFailCount++;
+            if (rt.pairFailCount >= 5) {
+                rt.pairLockUntilMs = now + PAIR_LOCK_MS;
+                rt.pairingActive = false;
+                rt.pairPin[0] = '\0';
+                httpStatus = 429;
+                return "{\"ok\":false,\"code\":\"locked\",\"error\":\"Too many wrong PINs. Locked for 30s.\"}";
+            }
+            httpStatus = 401;
+            JsonDocument rep;
+            rep["ok"] = false;
+            rep["code"] = "bad_pin";
+            rep["attempts_left"] = (int)(5 - rt.pairFailCount);
+            rep["error"] = "Incorrect PIN. Check the cube screen.";
+            String out;
+            serializeJson(rep, out);
+            return out;
+        }
+
+        // Generate 32-hex-char cryptographic random token
+        snprintf(cfg.pairToken, sizeof(cfg.pairToken), "%08lx%08lx%08lx%08lx",
+                 (unsigned long)esp_random(), (unsigned long)esp_random(),
+                 (unsigned long)esp_random(), (unsigned long)esp_random());
+        const char* hostIn = doc["host"] | rt.pairRequestHost;
+        sanitizeText(hostIn, cfg.pairedHost, sizeof(cfg.pairedHost), "PC");
+        savePairingPrefs();
+
+        rt.pairingActive = false;
+        rt.pairPin[0] = '\0';
+        rt.pairDurMs = 0;
+        rt.pairFailCount = 0;
+        applyBacklight();
+        renderer.triggerHearts(78, 134, 6);
+        char msg[64];
+        snprintf(msg, sizeof(msg), "Paired with %.20s!", cfg.pairedHost);
+        showBubble(msg, BubbleKind::Love, 5000UL);
+        net.updateMdnsTxt();
+        recordEvent("paired", !fromUsb);
+
+        httpStatus = 200;
+        JsonDocument rep;
+        rep["ok"] = true;
+        rep["device_id"] = rt.deviceId;
+        rep["token"] = cfg.pairToken;
+        rep["hostname"] = String(rt.hostname) + ".local";
+        rep["name"] = cfg.name;
+        rep["ip"] = rt.ipStr;
+        String out;
+        serializeJson(rep, out);
+        return out;
+    }
+
+    if (action == "cancel") {
+        rt.pairingActive = false;
+        rt.pairPin[0] = '\0';
+        rt.pairDurMs = 0;
+        applyBacklight();
+        net.updateMdnsTxt();
+        httpStatus = 200;
+        return "{\"ok\":true}";
+    }
+
+    httpStatus = 400;
+    return "{\"ok\":false,\"error\":\"unknown_pair_action\"}";
+}
+
+// --- Cube-to-Cube Visit & Social Handler (visual only) ---
+String handleVisitAction(const String& action, const String& rawBody, const String& remoteIp, int& httpStatus) {
+    unsigned long now = millis();
+    JsonDocument doc;
+    if (deserializeJson(doc, rawBody) != DeserializationError::Ok) {
+        httpStatus = 400;
+        return "{\"ok\":false,\"error\":\"invalid_json\"}";
+    }
+
+    if (action == "arrive") {
+        if (!cfg.visitsEnabled) {
+            httpStatus = 403;
+            return "{\"ok\":false,\"error\":\"visits_disabled\"}";
+        }
+        if (isCubeBusyForVisit()) {
+            httpStatus = 409;
+            return "{\"ok\":false,\"error\":\"busy\"}";
+        }
+        const char* fromId = doc["from_id"] | "";
+        char fromName[20] = "";
+        sanitizeText(doc["from_name"] | "Friend", fromName, sizeof(fromName), "Friend");
+        uint32_t durSec = constrain(doc["duration_sec"] | 180, 30, 600);
+
+        rt.visitState = VisitState::Hosting;
+        rt.visitStartMs = now;
+        rt.visitDurMs = (unsigned long)durSec * 1000UL;
+        strncpy(rt.peerId, fromId, sizeof(rt.peerId) - 1);
+        rt.peerId[sizeof(rt.peerId) - 1] = '\0';
+        strncpy(rt.peerName, fromName, sizeof(rt.peerName) - 1);
+        rt.peerName[sizeof(rt.peerName) - 1] = '\0';
+        strncpy(rt.peerIp, remoteIp.c_str(), sizeof(rt.peerIp) - 1);
+        rt.peerIp[sizeof(rt.peerIp) - 1] = '\0';
+        rt.peerTheme = themeFromName(doc["from_theme"] | "classic");
+        rt.peerAcc = accessoryFromName(doc["from_acc"] | "none");
+        rt.visitSharedPats = 0;
+
+        renderer.triggerHearts(126, 148, 5);
+        char msg[64];
+        snprintf(msg, sizeof(msg), "%s stopped by!", rt.peerName);
+        showBubble(msg, BubbleKind::Love, 5000UL);
+        net.updateMdnsTxt();
+        recordEvent("visit_arrived");
+
+        httpStatus = 200;
+        JsonDocument rep;
+        rep["ok"] = true;
+        rep["host_id"] = rt.deviceId;
+        rep["host_name"] = cfg.name;
+        rep["host_theme"] = themeToName(cfg.theme);
+        rep["host_acc"] = accessoryToName(cfg.accessory);
+        String out;
+        serializeJson(rep, out);
+        return out;
+    }
+
+    if (action == "leave") {
+        const char* fromId = doc["from_id"] | "";
+        uint16_t sharedPats = rt.visitSharedPats;
+        if (rt.visitState == VisitState::Hosting) {
+            if (fromId[0] == '\0' || strcmp(rt.peerId, fromId) == 0) {
+                char savedName[20];
+                strncpy(savedName, rt.peerName, sizeof(savedName) - 1);
+                savedName[sizeof(savedName) - 1] = '\0';
+                clearVisitState();
+                scheduleNextAutoVisit();
+                char msg[64];
+                snprintf(msg, sizeof(msg), "Bye %s!", savedName[0] ? savedName : "friend");
+                showBubble(msg, BubbleKind::Love, 4000UL);
+                recordEvent("visit_end");
+            }
+        } else if (rt.visitState == VisitState::Away) {
+            if (fromId[0] == '\0' || strcmp(rt.peerId, fromId) == 0) {
+                int bonus = min(25, max(0, doc["shared_pats"] | 0));
+                if (bonus > 0) {
+                    cfg.pats += (uint32_t)bonus;
+                    prefs.begin("sprout", false);
+                    prefs.putUInt("pats", cfg.pats);
+                    prefs.end();
+                }
+                char savedName[20];
+                strncpy(savedName, rt.peerName, sizeof(savedName) - 1);
+                savedName[sizeof(savedName) - 1] = '\0';
+                clearVisitState();
+                scheduleNextAutoVisit();
+                char msg[64];
+                snprintf(msg, sizeof(msg), "Back from %s's!", savedName[0] ? savedName : "friend");
+                showBubble(msg, BubbleKind::Love, 4500UL);
+                renderer.triggerHearts(78, 134, 4);
+                recordEvent("visit_end");
+            }
+        }
+        httpStatus = 200;
+        JsonDocument rep;
+        rep["ok"] = true;
+        rep["shared_pats"] = sharedPats;
+        String out;
+        serializeJson(rep, out);
+        return out;
+    }
+
+    if (action == "pat") {
+        const char* fromId = doc["from_id"] | "";
+        if (rt.visitState == VisitState::Away &&
+            (fromId[0] == '\0' || strcmp(rt.peerId, fromId) == 0) &&
+            (now - lastVisitPatRxMs >= 1500UL)) {
+            lastVisitPatRxMs = now;
+            cfg.pats++;
+            if (cfg.pats % 5 == 0) {
+                prefs.begin("sprout", false);
+                prefs.putUInt("pats", cfg.pats);
+                prefs.end();
+            }
+            rt.visitSharedPats++;
+            recordEvent("visit_pat");
+        }
+        httpStatus = 200;
+        return "{\"ok\":true}";
+    }
+
+    if (action == "social") {
+        if (!cfg.visitsEnabled) {
+            httpStatus = 403;
+            return "{\"ok\":false,\"error\":\"visits_disabled\"}";
+        }
+        if (rt.sleeping || rt.alertKind != AlertKind::None || rt.pairingActive) {
+            httpStatus = 409;
+            return "{\"ok\":false,\"error\":\"busy\"}";
+        }
+        if (lastSocialRxMs > 0 && (now - lastSocialRxMs < 10000UL)) {
+            httpStatus = 429;
+            return "{\"ok\":false,\"error\":\"cooldown\"}";
+        }
+        lastSocialRxMs = now;
+
+        char fromName[20] = "";
+        sanitizeText(doc["from_name"] | "Friend", fromName, sizeof(fromName), "Friend");
+        const char* kind = doc["kind"] | "wave";
+        char extraText[48] = "";
+        sanitizeText(doc["text"] | "", extraText, sizeof(extraText), "");
+
+        if (strcasecmp(kind, "treat") == 0) {
+            cfg.treats++;
+            prefs.begin("sprout", false);
+            prefs.putUInt("treats", cfg.treats);
+            prefs.end();
+            rt.treatKind = (uint8_t)(((cfg.treats - 1) % 4) + 1);
+            rt.treatStartMs = now;
+            rt.treatDurMs = 8500UL;
+            rt.happyStartMs = now;
+            rt.happyDurMs = 4500UL;
+            renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
+                                   (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 188 : 134, 6);
+            char msg[80];
+            snprintf(msg, sizeof(msg), "%s sent a berry!", fromName);
+            showBubble(msg, BubbleKind::Love, 5000UL);
+        } else {
+            rt.happyStartMs = now;
+            rt.happyDurMs = 3500UL;
+            renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
+                                   (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 188 : 134, 4);
+            char msg[96];
+            if (extraText[0] != '\0') {
+                snprintf(msg, sizeof(msg), "%s: %s", fromName, extraText);
+            } else {
+                snprintf(msg, sizeof(msg), "%s says hi!", fromName);
+            }
+            showBubble(msg, BubbleKind::Love, 5500UL);
+        }
+        recordEvent("visit_social");
+        httpStatus = 200;
+        return "{\"ok\":true}";
+    }
+
+    httpStatus = 400;
+    return "{\"ok\":false,\"error\":\"unknown_visit_action\"}";
+}
+
 // --- Unified JSON Command Processor (USB Serial & Wi-Fi HTTP) ---
-String handleCommandJson(const String& raw, const char* transportName) {
+String handleCommandJson(const String& raw, const char* transportName, const String& authToken, int& httpStatus) {
+    httpStatus = 200;
     JsonDocument doc;
     DeserializationError err = deserializeJson(doc, raw);
     if (err) {
+        httpStatus = 400;
         return "{\"event\":\"error\",\"message\":\"invalid_json\"}";
     }
 
     const char* cmd = doc["cmd"] | "";
+
+    // Public unauthenticated commands
     if (strcmp(cmd, "ping") == 0) {
         JsonDocument rep;
         rep["event"] = "pong";
+        rep["device_id"] = rt.deviceId;
+        rep["mac"] = rt.macStr;
         rep["name"] = cfg.name;
         rep["fw"] = FW_VERSION;
         rep["wifi"] = rt.wifiConnected;
         rep["ip"] = rt.ipStr;
-        rep["hostname"] = DEVICE_HOSTNAME ".local";
+        rep["hostname"] = String(rt.hostname) + ".local";
+        rep["paired"] = isPaired();
+        rep["visits_enabled"] = cfg.visitsEnabled;
         rep["transport"] = transportName;
         String out;
         serializeJson(rep, out);
         return out;
     }
 
+    if (strcmp(cmd, "get_info") == 0) {
+        return buildPublicInfoJson();
+    }
+
+    bool fromUsb = (strcmp(transportName, "usb") == 0);
+    if (strcmp(cmd, "pair_start") == 0) {
+        return handlePairAction("start", raw, httpStatus, fromUsb);
+    }
+    if (strcmp(cmd, "pair_confirm") == 0) {
+        return handlePairAction("confirm", raw, httpStatus, fromUsb);
+    }
+    if (strcmp(cmd, "pair_cancel") == 0) {
+        return handlePairAction("cancel", raw, httpStatus, fromUsb);
+    }
+
+    if (strcmp(cmd, "usb_reset_pairing") == 0) {
+        if (!fromUsb) {
+            httpStatus = 403;
+            return "{\"event\":\"error\",\"code\":\"usb_only\",\"message\":\"Physical USB required to reset pairing.\"}";
+        }
+        triggerResetPairing(true, false);
+        JsonDocument rep;
+        rep["ok"] = true;
+        rep["event"] = "usb_reset_result";
+        rep["device_id"] = rt.deviceId;
+        rep["paired"] = false;
+        String out;
+        serializeJson(rep, out);
+        return out;
+    }
+
+    // Auth gate for all remaining commands
+    String effectiveToken = authToken;
+    if (effectiveToken.length() == 0 && doc["token"].is<const char*>()) {
+        effectiveToken = doc["token"].as<const char*>();
+        effectiveToken.trim();
+    }
+    if (!verifyToken(effectiveToken)) {
+        httpStatus = 401;
+        JsonDocument rep;
+        rep["event"] = "error";
+        rep["code"] = isPaired() ? "unauthorized" : "unpaired";
+        rep["device_id"] = rt.deviceId;
+        rep["paired"] = isPaired();
+        String out;
+        serializeJson(rep, out);
+        return out;
+    }
+
+    // Authenticated commands
+    if (strcmp(cmd, "unpair") == 0) {
+        triggerResetPairing(true, !fromUsb);
+        JsonDocument rep;
+        rep["ok"] = true;
+        rep["event"] = "unpair_result";
+        rep["device_id"] = rt.deviceId;
+        rep["paired"] = false;
+        String out;
+        serializeJson(rep, out);
+        return out;
+    }
+
     if (strcmp(cmd, "get_status") == 0) {
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "set_visits") == 0) {
+        bool changed = false;
+        if (doc["visits_enabled"].is<bool>()) {
+            bool nv = doc["visits_enabled"].as<bool>();
+            if (nv != cfg.visitsEnabled) {
+                cfg.visitsEnabled = nv;
+                changed = true;
+            }
+            if (!cfg.visitsEnabled && rt.visitState != VisitState::Home) {
+                endCurrentVisit(true);
+            }
+        }
+        if (doc["auto_visits"].is<bool>()) {
+            bool na = doc["auto_visits"].as<bool>();
+            if (na != cfg.autoVisits) {
+                cfg.autoVisits = na;
+                changed = true;
+            }
+            if (cfg.autoVisits) scheduleNextAutoVisit();
+        }
+        if (changed) {
+            saveVisitPrefs();
+            net.updateMdnsTxt();
+        }
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "get_peers") == 0) {
+        net.discoverPeers();
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "visit_send") == 0) {
+        const char* tid = doc["target_id"] | "";
+        const char* tip = doc["target_ip"] | "";
+        const char* tname = doc["target_name"] | "Friend";
+        uint32_t durSec = doc["duration_sec"] | 180;
+        String errMsg;
+        bool ok = startVisitToPeer(tid, tip, tname, durSec, errMsg, !fromUsb);
+        if (!ok) {
+            httpStatus = 409;
+            JsonDocument rep;
+            rep["ok"] = false;
+            rep["event"] = "error";
+            rep["error"] = errMsg;
+            String out;
+            serializeJson(rep, out);
+            return out;
+        }
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "visit_recall") == 0) {
+        if (rt.visitState != VisitState::Home) {
+            endCurrentVisit(true, !fromUsb);
+        }
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "visit_social") == 0) {
+        const char* tip = doc["target_ip"] | "";
+        const char* kind = doc["kind"] | "wave";
+        char extra[48] = "";
+        sanitizeText(doc["text"] | "", extra, sizeof(extra), "");
+        JsonDocument body;
+        body["from_id"] = rt.deviceId;
+        body["from_name"] = cfg.name;
+        body["kind"] = kind;
+        if (extra[0] != '\0') body["text"] = extra;
+        String payload;
+        serializeJson(body, payload);
+        bool ok = net.postPeerJson(tip, "/api/visit/social", payload);
+        if (!ok) {
+            httpStatus = 409;
+            return "{\"ok\":false,\"event\":\"error\",\"error\":\"peer_unreachable\"}";
+        }
         return buildStatusJson();
     }
 
@@ -370,11 +1164,7 @@ String handleCommandJson(const String& raw, const char* transportName) {
         if (rt.treatKind == 2) msg = "A mini Sprout appeared!";
         else if (rt.treatKind == 3) msg = "Rainbow treat magic!";
         else if (rt.treatKind == 4) msg = "Sugar zoomies! Hehe!";
-        strncpy(rt.bubbleText, msg, sizeof(rt.bubbleText) - 1);
-        rt.bubbleText[sizeof(rt.bubbleText) - 1] = '\0';
-        rt.bubbleKind = BubbleKind::Love;
-        rt.bubbleStartMs = now;
-        rt.bubbleDurMs = 3500UL;
+        showBubble(msg, BubbleKind::Love, 3500UL);
         return buildStatusJson();
     }
 
@@ -391,18 +1181,12 @@ String handleCommandJson(const String& raw, const char* transportName) {
     }
 
     if (strcmp(cmd, "set_name") == 0) {
-        const char* n = doc["name"] | "Sprout";
         char clean[20] = "";
-        int j = 0;
-        for (int i = 0; n[i] != '\0' && j < (int)sizeof(clean) - 1; i++) {
-            if (n[i] >= 32 && n[i] <= 126) clean[j++] = n[i];
-        }
-        clean[j] = '\0';
-        while (j > 0 && clean[j - 1] == ' ') clean[--j] = '\0';
-        if (j == 0) strcpy(clean, "Sprout");
+        sanitizeText(doc["name"] | "Sprout", clean, sizeof(clean), "Sprout");
         strncpy(cfg.name, clean, sizeof(cfg.name) - 1);
         cfg.name[sizeof(cfg.name) - 1] = '\0';
         saveConfig();
+        net.updateMdnsTxt();
         return buildStatusJson();
     }
 
@@ -425,7 +1209,7 @@ String handleCommandJson(const String& raw, const char* transportName) {
     }
 
     if (strcmp(cmd, "set_gestures") == 0) {
-        uint8_t nextDt = constrain(doc["double_tap"] | 0, 0, 3);
+        uint8_t nextDt = constrain(doc["double_tap"] | 0, 0, 4);
         uint8_t nextLp = constrain(doc["long_press"] | 0, 0, 2);
         if (nextDt != cfg.doubleTapAction || nextLp != cfg.longPressAction) {
             cfg.doubleTapAction = nextDt;
@@ -538,7 +1322,6 @@ String handleCommandJson(const String& raw, const char* transportName) {
             rt.timerRunning = true;
             rt.timerPaused = false;
             rt.timerLastTickMs = millis();
-            // Wake Sprout gently to focus with you
             rt.sleeping = false;
             rt.manualSleepOverride = true;
             applyBacklight();
@@ -708,6 +1491,85 @@ String handleCommandJson(const String& raw, const char* transportName) {
         return buildStatusJson();
     }
 
+    if (strcmp(cmd, "wifi_scan") == 0) {
+        struct ScannedNet {
+            char ssid[34];
+            int32_t rssi;
+            bool secure;
+        };
+        ScannedNet nets[12];
+        int netCount = 0;
+
+        int found = WiFi.scanNetworks(false, false, false, 180);
+        for (int i = 0; i < found; i++) {
+            String s = WiFi.SSID(i);
+            s.trim();
+            if (s.length() == 0) continue;
+            int32_t rssi = WiFi.RSSI(i);
+            bool secure = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+
+            int dupIdx = -1;
+            for (int k = 0; k < netCount; k++) {
+                if (strcmp(nets[k].ssid, s.c_str()) == 0) {
+                    dupIdx = k;
+                    break;
+                }
+            }
+            if (dupIdx >= 0) {
+                if (rssi > nets[dupIdx].rssi) {
+                    nets[dupIdx].rssi = rssi;
+                    nets[dupIdx].secure = secure;
+                }
+            } else if (netCount < 12) {
+                sanitizeText(s.c_str(), nets[netCount].ssid, sizeof(nets[netCount].ssid), "");
+                if (nets[netCount].ssid[0] != '\0') {
+                    nets[netCount].rssi = rssi;
+                    nets[netCount].secure = secure;
+                    netCount++;
+                }
+            } else {
+                // Replace weakest entry if this one is stronger
+                int minIdx = 0;
+                for (int k = 1; k < netCount; k++) {
+                    if (nets[k].rssi < nets[minIdx].rssi) minIdx = k;
+                }
+                if (rssi > nets[minIdx].rssi) {
+                    sanitizeText(s.c_str(), nets[minIdx].ssid, sizeof(nets[minIdx].ssid), "");
+                    nets[minIdx].rssi = rssi;
+                    nets[minIdx].secure = secure;
+                }
+            }
+        }
+        WiFi.scanDelete();
+
+        // Sort descending by RSSI
+        for (int i = 0; i < netCount - 1; i++) {
+            for (int j = i + 1; j < netCount; j++) {
+                if (nets[j].rssi > nets[i].rssi) {
+                    ScannedNet tmp = nets[i];
+                    nets[i] = nets[j];
+                    nets[j] = tmp;
+                }
+            }
+        }
+
+        JsonDocument rep;
+        rep["event"] = "wifi_scan";
+        rep["ok"] = true;
+        rep["source"] = "cube";
+        JsonArray arr = rep["networks"].to<JsonArray>();
+        for (int i = 0; i < netCount; i++) {
+            JsonObject no = arr.add<JsonObject>();
+            no["ssid"] = nets[i].ssid;
+            no["rssi"] = nets[i].rssi;
+            no["secure"] = nets[i].secure;
+            no["band_24"] = true;
+        }
+        String out;
+        serializeJson(rep, out);
+        return out;
+    }
+
     if (strcmp(cmd, "wifi_setup") == 0) {
         const char* ssid = doc["ssid"] | "";
         const char* pass = doc["password"] | "";
@@ -724,14 +1586,16 @@ String handleCommandJson(const String& raw, const char* transportName) {
         JsonDocument rep;
         rep["event"] = "wifi_result";
         rep["connected"] = ok;
+        rep["device_id"] = rt.deviceId;
         rep["ip"] = rt.ipStr;
-        rep["hostname"] = DEVICE_HOSTNAME ".local";
+        rep["hostname"] = String(rt.hostname) + ".local";
         rep["ssid"] = cfg.wifiSsid;
         String out;
         serializeJson(rep, out);
         return out;
     }
 
+    httpStatus = 400;
     return "{\"event\":\"error\",\"message\":\"unknown_cmd\"}";
 }
 
@@ -744,7 +1608,8 @@ void processSerial() {
             if (!serialOverflow) {
                 serialLineBuf.trim();
                 if (serialLineBuf.length() > 0) {
-                    String reply = handleCommandJson(serialLineBuf, "usb");
+                    int dummyStatus = 200;
+                    String reply = handleCommandJson(serialLineBuf, "usb", "", dummyStatus);
                     Serial.println(reply);
                 }
             }
@@ -780,8 +1645,35 @@ void toggleQuickFocusTimer() {
     }
 }
 
+void tryVisitRandomNeighbor() {
+    if (rt.visitState != VisitState::Home) {
+        endCurrentVisit(true);
+        return;
+    }
+    if (!rt.wifiConnected || !cfg.visitsEnabled || isCubeBusyForVisit()) return;
+    if (rt.peerCount == 0) net.discoverPeers();
+    int eligible[SproutRuntime::MAX_PEERS];
+    int n = 0;
+    for (uint8_t i = 0; i < rt.peerCount; i++) {
+        if (rt.peers[i].visitsEnabled && !rt.peers[i].busy && rt.peers[i].ip[0] != '\0') {
+            eligible[n++] = i;
+        }
+    }
+    if (n == 0) return;
+    const PeerInfo& p = rt.peers[eligible[esp_random() % n]];
+    String err;
+    startVisitToPeer(p.id, p.ip, p.name, 150, err);
+}
+
 void handleTouch() {
     TouchEvent ev = touchBtn.update();
+    rt.unpairHoldPct = touchBtn.holdResetProgress();
+
+    if (ev == TouchEvent::ExtraLongPress) {
+        rt.unpairHoldPct = 0;
+        triggerResetPairing(true);
+        return;
+    }
     if (ev == TouchEvent::SingleTap) {
         triggerPetReaction(true);
     } else if (ev == TouchEvent::DoubleTap) {
@@ -795,6 +1687,8 @@ void handleTouch() {
             saveConfig();
         } else if (cfg.doubleTapAction == 2) {
             toggleQuickFocusTimer();
+        } else if (cfg.doubleTapAction == 4) {
+            tryVisitRandomNeighbor();
         } else {
             triggerPetReaction(true);
             return;
@@ -819,6 +1713,51 @@ void handleTouch() {
     }
 }
 
+void updateVisitsAndPairing() {
+    unsigned long now = millis();
+
+    // Expire pairing PIN after 90s
+    if (rt.pairingActive && !isSpanActive(now, rt.pairStartMs, rt.pairDurMs)) {
+        rt.pairingActive = false;
+        rt.pairPin[0] = '\0';
+        rt.pairDurMs = 0;
+        applyBacklight();
+        net.updateMdnsTxt();
+    }
+
+    // End active visit on timeout or quiet/urgent interrupts
+    if (rt.visitState != VisitState::Home) {
+        bool interrupted = rt.sleeping || rt.timerRunning || rt.onAir ||
+                           (rt.alertKind != AlertKind::None) || rt.pairingActive;
+        bool expired = !isSpanActive(now, rt.visitStartMs, rt.visitDurMs);
+        if (interrupted || expired) {
+            endCurrentVisit(true);
+        }
+    }
+
+    // Keep mDNS TXT busy flag fresh every 5s when changed
+    if (rt.wifiConnected && (now - lastMdnsSyncMs >= 5000UL)) {
+        lastMdnsSyncMs = now;
+        bool b = isCubeBusyForVisit();
+        if (b != lastMdnsBusy) {
+            lastMdnsBusy = b;
+            net.updateMdnsTxt();
+        }
+    }
+
+    // Occasional peer discovery & auto-visits (only when idle & awake)
+    if (rt.wifiConnected && cfg.visitsEnabled && !isCubeBusyForVisit()) {
+        if (now > 45000UL && (lastPeerScanMs == 0 || (now - lastPeerScanMs >= PEER_SCAN_INTERVAL_MS))) {
+            lastPeerScanMs = now;
+            net.discoverPeers();
+        }
+        if (cfg.autoVisits && rt.nextAutoVisitMs > 0 && (long)(now - rt.nextAutoVisitMs) >= 0) {
+            scheduleNextAutoVisit();
+            tryVisitRandomNeighbor();
+        }
+    }
+}
+
 void setup() {
     Serial.begin(115200);
     serialLineBuf.reserve(256);
@@ -840,6 +1779,8 @@ void setup() {
 #endif
 
     loadConfig();
+    initHardwareIdentity();
+    scheduleNextAutoVisit();
 
     // 3. Init 240x240 ST7789 display
     tft.init();
@@ -859,12 +1800,32 @@ void setup() {
     net.begin(
         &cfg,
         &rt,
-        [](const String& body) { return handleCommandJson(body, "wifi"); },
-        []() { return buildStatusJson(); }
+        [](const String& body, const String& tok, int& status) {
+            return handleCommandJson(body, "wifi", tok, status);
+        },
+        []() { return buildStatusJson(); },
+        []() { return buildPublicInfoJson(); },
+        [](const String& tok) { return verifyToken(tok); },
+        [](const String& action, const String& body, int& status) {
+            return handlePairAction(action, body, status);
+        },
+        [](const String& action, const String& body, const String& remoteIp, int& status) {
+            return handleVisitAction(action, body, remoteIp, status);
+        },
+        []() { return isCubeBusyForVisit(); }
     );
 
     // Announce ready over USB Serial
-    Serial.println("{\"event\":\"ready\",\"name\":\"Sprout\",\"fw\":\"" FW_VERSION "\"}");
+    JsonDocument readyDoc;
+    readyDoc["event"] = "ready";
+    readyDoc["name"] = cfg.name;
+    readyDoc["fw"] = FW_VERSION;
+    readyDoc["device_id"] = rt.deviceId;
+    readyDoc["hostname"] = String(rt.hostname) + ".local";
+    readyDoc["paired"] = isPaired();
+    String readyOut;
+    serializeJson(readyDoc, readyOut);
+    Serial.println(readyOut);
 }
 
 void updateFocusTimer() {
@@ -882,11 +1843,7 @@ void updateFocusTimer() {
             rt.confettiStartMs = now;
             rt.confettiDurMs = 7000UL;
             renderer.triggerHearts(78, 128, 7);
-            strncpy(rt.bubbleText, "Focus complete! Great job!", sizeof(rt.bubbleText) - 1);
-            rt.bubbleText[sizeof(rt.bubbleText) - 1] = '\0';
-            rt.bubbleKind = BubbleKind::Love;
-            rt.bubbleStartMs = now;
-            rt.bubbleDurMs = 9000UL;
+            showBubble("Focus complete! Great job!", BubbleKind::Love, 9000UL);
             recordEvent("timer_done");
         } else {
             rt.timerRemSec -= elapsed;
@@ -905,6 +1862,7 @@ void loop() {
     net.update();
     updateSleepSchedule();
     updateFocusTimer();
+    updateVisitsAndPairing();
 
     unsigned long now = millis();
     if (now - lastFrameMs >= 55) { // ~18 FPS buttery cottagecore animation

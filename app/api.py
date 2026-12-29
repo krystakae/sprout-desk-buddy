@@ -6,7 +6,10 @@ import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
+import re
 import shutil
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -81,6 +84,27 @@ def _find_local_ota_bin() -> Path | None:
         except OSError:
             pass
     return None
+
+
+def _find_local_merged_bin() -> Path | None:
+    """Return the first available local/bundled sprout-firmware-merged.bin for first-time USB flashing."""
+    candidates: list[Path] = [
+        Path(sys.executable).resolve().parent / "sprout-firmware-merged.bin",
+    ]
+    if hasattr(sys, "_MEIPASS"):
+        candidates.append(Path(sys._MEIPASS) / "sprout-firmware-merged.bin")
+    candidates.append(MERGED_BIN_PATH)
+    candidates.append(Path.cwd() / "sprout-firmware-merged.bin")
+    candidates.append(Path.cwd() / "dist" / "sprout-firmware-merged.bin")
+    for p in candidates:
+        try:
+            if p.is_file() and p.stat().st_size > 0:
+                return p
+        except OSError:
+            pass
+    return None
+
+
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_REG_NAME = "SproutDeskBuddy"
 
@@ -97,6 +121,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "outfits": [],
     "manual_ip": "",
     "last_wifi_ip": "",
+    "paired_device_id": "",
+    "pair_token": "",
+    "paired_device_name": "",
+    "paired_hostname": "",
+    "auto_update_enabled": True,
     "city": "",
     "lat": None,
     "lon": None,
@@ -160,6 +189,95 @@ def _get_startup_command() -> str:
     return f'"{exe}" "{APP_DIR / "main.py"}" --minimized'
 
 
+def _parse_netsh_wifi_output(raw: str) -> list[dict[str, Any]]:
+    """Parse `netsh wlan show networks mode=bssid` output into deduplicated network records."""
+    by_ssid: dict[str, dict[str, Any]] = {}
+    cur_ssid = ""
+    cur_secure = True
+    cur_rssi: int | None = None
+    cur_pct = 0
+    cur_band_24 = False
+
+    def _commit() -> None:
+        if not cur_ssid or cur_rssi is None:
+            return
+        prev = by_ssid.get(cur_ssid)
+        cand = {
+            "ssid": cur_ssid,
+            "rssi": cur_rssi,
+            "signal_pct": cur_pct,
+            "secure": cur_secure,
+            "band_24": cur_band_24,
+        }
+        if prev is None:
+            by_ssid[cur_ssid] = cand
+        else:
+            # Prefer 2.4 GHz entry if both 2.4 and 5 GHz exist; otherwise keep stronger signal
+            if cand["band_24"] and not prev["band_24"]:
+                by_ssid[cur_ssid] = cand
+            elif cand["band_24"] == prev["band_24"] and cand["rssi"] > prev["rssi"]:
+                by_ssid[cur_ssid] = cand
+
+    for line in (raw or "").splitlines():
+        m_ssid = re.match(r"^\s*SSID\s+\d+\s*:\s*(.*)$", line)
+        if m_ssid:
+            _commit()
+            cur_ssid = m_ssid.group(1).strip()
+            cur_secure = True
+            cur_rssi = None
+            cur_pct = 0
+            cur_band_24 = False
+            continue
+        if not cur_ssid:
+            continue
+        m_auth = re.match(r"^\s*Authentication\s*:\s*(.+)$", line, re.IGNORECASE)
+        if m_auth:
+            cur_secure = (m_auth.group(1).strip().lower() != "open")
+            continue
+        m_bssid = re.match(r"^\s*BSSID\s+\d+\s*:", line, re.IGNORECASE)
+        if m_bssid:
+            _commit()
+            cur_rssi = None
+            cur_pct = 0
+            cur_band_24 = False
+            continue
+        m_sig = re.match(r"^\s*Signal\s*:\s*(\d+)\s*%", line, re.IGNORECASE)
+        if m_sig:
+            pct = max(0, min(100, int(m_sig.group(1))))
+            cur_pct = pct
+            cur_rssi = -100 + (pct // 2)
+            continue
+        m_ch = re.match(r"^\s*Channel\s*:\s*(\d+)", line, re.IGNORECASE)
+        if m_ch:
+            ch = int(m_ch.group(1))
+            cur_band_24 = (1 <= ch <= 14)
+            continue
+    _commit()
+
+    results = list(by_ssid.values())
+    results.sort(key=lambda x: (not x["band_24"], -int(x["rssi"]), x["ssid"].lower()))
+    return results[:15]
+
+
+def _scan_windows_wifi() -> list[dict[str, Any]]:
+    try:
+        proc = subprocess.run(
+            ["netsh", "wlan", "show", "networks", "mode=bssid"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+            timeout=6.0,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if proc.returncode != 0:
+            return []
+        return _parse_netsh_wifi_output(proc.stdout)
+    except Exception as exc:
+        log.debug("Windows Wi-Fi scan failed: %s", exc)
+        return []
+
+
 def _wmo_short_label(code: int) -> tuple[str, str]:
     if code in (0, 1):
         return ("☀", "Sunny")
@@ -191,15 +309,25 @@ class SproutApi:
         self._settings = self._load_settings()
         self.transport.set_manual_ip(self._settings.get("manual_ip", ""))
         self.transport.set_last_wifi_ip(self._settings.get("last_wifi_ip", ""))
+        self.transport.set_pairing(
+            self._settings.get("paired_device_id", ""),
+            self._settings.get("pair_token", ""),
+        )
         self.transport.set_on_wifi_ip(self._on_wifi_ip_learned)
+        self.transport.set_on_auth_lost(self._on_auth_lost)
         self.transport.set_event_callback(self._on_device_event)
 
         self._stop_event = threading.Event()
         self._ota_pause = threading.Event()
         self._weather_busy = threading.Event()
+        self._auto_update_busy = threading.Event()
         self._bg_thread: threading.Thread | None = None
         self._cached_usb_ports: list[dict[str, Any]] = list_serial_ports()
+        self._cached_discovered_cubes: list[dict[str, Any]] = []
         self._last_usb_list_ts: float = time.monotonic()
+        self._last_release_check: float = 0.0
+        self._auto_attempted_fw_ver: str = ""
+        self._auto_attempted_app_ver: str = ""
         self._cached_startup_enabled: bool = self._is_startup_enabled()
         log.info("SproutApi initialized (v%s)", APP_VERSION)
         self._last_time_sync: float = 0.0
@@ -267,14 +395,117 @@ class SproutApi:
     def _startup_release_check(self) -> None:
         time.sleep(2.5)
         info = check_latest_release()
+        self._last_release_check = time.monotonic()
         if info.get("ok"):
             self._release_info = info
             if info.get("update_available"):
-                self._notify_windows(
-                    f"Sprout v{info['latest_version']} Available!",
-                    "Open Sprout and click Update & Restart to upgrade.",
-                )
+                if not self._settings.get("auto_update_enabled", True):
+                    self._notify_windows(
+                        f"Sprout v{info['latest_version']} Available!",
+                        "Open Sprout and click Update & Restart to upgrade.",
+                    )
             self._emit_snapshot()
+            self._maybe_run_auto_update()
+
+    def _pc_host_label(self) -> str:
+        try:
+            return _sanitize_ascii(socket.gethostname(), 24) or "Windows PC"
+        except Exception:
+            return "Windows PC"
+
+    def _on_auth_lost(self) -> None:
+        log.warning("Cube pairing auth lost; prompting re-pair")
+        self._notify_windows(
+            "Sprout Pairing Reset",
+            "Your cube is no longer paired to this PC. Open Sprout to pair again.",
+            urgent=True,
+        )
+        self._emit_snapshot(extra_event="auth_lost")
+
+    def _is_safe_for_auto_update(self) -> bool:
+        if self._ota_pause.is_set() or self._auto_update_busy.is_set():
+            return False
+        if self._is_game_quiet():
+            return False
+        if self._current_call.get("active"):
+            return False
+        st = self.transport.last_status
+        if st.get("timer_running"):
+            return False
+        if st.get("visit_state") not in (None, "", "home"):
+            return False
+        if st.get("pairing_active"):
+            return False
+        return True
+
+    def _maybe_run_auto_update(self) -> None:
+        if not self._settings.get("auto_update_enabled", True):
+            return
+        if not self._is_safe_for_auto_update():
+            return
+        rel = self._release_info or {}
+        if not rel.get("ok"):
+            return
+
+        def _worker() -> None:
+            if self._auto_update_busy.is_set():
+                return
+            self._auto_update_busy.set()
+            try:
+                latest_ver = str(rel.get("latest_version") or "")
+                fw_ota_url = str(rel.get("fw_ota_url") or "")
+                target_candidates = [APP_VERSION]
+                if fw_ota_url and latest_ver:
+                    target_candidates.append(latest_ver)
+                target_fw = max(target_candidates, key=parse_version)
+
+                # 1. Auto-update paired cube firmware over Wi-Fi first
+                cube_fw = str(self.transport.last_status.get("fw") or "")
+                if (
+                    self.transport.is_paired
+                    and self.transport.connection_info["connected"]
+                    and cube_fw
+                    and parse_version(target_fw) > parse_version(cube_fw)
+                    and target_fw != self._auto_attempted_fw_ver
+                ):
+                    self._auto_attempted_fw_ver = target_fw
+                    log.info("Quiet auto-update: updating paired cube v%s -> v%s", cube_fw, target_fw)
+                    res = self.ota_update_firmware()
+                    if res.get("ok"):
+                        self._notify_windows(
+                            f"Sprout Cube Updated to v{target_fw}!",
+                            "Your desk buddy updated quietly over Wi-Fi.",
+                        )
+                        self._emit_snapshot()
+                    else:
+                        log.warning("Quiet cube auto-update failed: %s", res.get("error"))
+
+                # 2. Auto-update Windows companion app exe if running packaged build
+                if (
+                    getattr(sys, "frozen", False)
+                    and rel.get("update_available")
+                    and rel.get("exe_url")
+                    and latest_ver
+                    and latest_ver != self._auto_attempted_app_ver
+                ):
+                    self._auto_attempted_app_ver = latest_ver
+                    log.info("Quiet auto-update: updating Sprout.exe -> v%s", latest_ver)
+                    res = apply_windows_exe_update(
+                        str(rel.get("exe_url") or ""),
+                        launch_minimized=(not self._ui_visible),
+                    )
+                    if res.get("ok") and res.get("restarting") and self._on_quit_app:
+                        self._notify_windows(
+                            f"Updating Sprout to v{latest_ver}",
+                            "Restarting quietly in the background...",
+                        )
+                        threading.Timer(0.6, self._on_quit_app).start()
+                    else:
+                        log.warning("Quiet app auto-update failed: %s", res.get("error"))
+            finally:
+                self._auto_update_busy.clear()
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -403,6 +634,15 @@ class SproutApi:
 
                 # Check gentle hydration / stretch nudge scheduler
                 self._maybe_send_scheduled_nudge(now)
+
+            # Periodic GitHub Releases check every 4 hours (14400s) for quiet auto-update
+            if self._last_release_check > 0 and (now - self._last_release_check >= 14400.0):
+                self._last_release_check = now
+                info = check_latest_release()
+                if info.get("ok"):
+                    self._release_info = info
+                    self._emit_snapshot()
+                    self._maybe_run_auto_update()
 
             if status is not None or (was_connected != is_connected):
                 self._emit_snapshot()
@@ -683,13 +923,25 @@ class SproutApi:
             self._last_usb_list_ts = now_mono
         with self._settings_lock:
             settings_copy = dict(self._settings)
+            paired_id = str(self._settings.get("paired_device_id") or "")
+            paired_name = str(self._settings.get("paired_device_name") or "")
+            paired_host = str(self._settings.get("paired_hostname") or "")
+            auto_update_enabled = bool(self._settings.get("auto_update_enabled", True))
+        # Do not expose raw secret token to the WebView DOM
+        settings_copy.pop("pair_token", None)
+        dev_st = self.transport.last_status
+        if dev_st.get("name") and paired_id and str(dev_st.get("device_id") or "").lower() == paired_id.lower():
+            paired_name = str(dev_st.get("name"))
+        if dev_st.get("hostname") and paired_id and str(dev_st.get("device_id") or "").lower() == paired_id.lower():
+            paired_host = str(dev_st.get("hostname"))
+
         latest_ver = str(self._release_info.get("latest_version") or "")
         fw_ota_url = str(self._release_info.get("fw_ota_url") or "")
         target_candidates = [APP_VERSION]
         if fw_ota_url and latest_ver:
             target_candidates.append(latest_ver)
         target_fw_version = max(target_candidates, key=parse_version)
-        cube_fw = str(self.transport.last_status.get("fw") or "")
+        cube_fw = str(dev_st.get("fw") or "")
         cube_update_available = bool(
             self.transport.connection_info["connected"]
             and cube_fw
@@ -699,7 +951,16 @@ class SproutApi:
             "app_version": APP_VERSION,
             "github_repo": GITHUB_REPO,
             "connection": self.transport.connection_info,
-            "device": self.transport.last_status,
+            "pairing": {
+                "paired": self.transport.is_paired,
+                "device_id": paired_id,
+                "name": paired_name or "Sprout",
+                "hostname": paired_host or (f"sprout-{paired_id}.local" if paired_id else ""),
+                "auth_lost": self.transport.auth_lost,
+            },
+            "discovered_cubes": list(self._cached_discovered_cubes),
+            "neighbors": self.transport.get_neighbors(),
+            "device": dev_st,
             "settings": settings_copy,
             "forecast": list(self._forecast),
             "now_playing": dict(self._current_media),
@@ -710,6 +971,7 @@ class SproutApi:
             "target_fw_version": target_fw_version,
             "cube_update_available": cube_update_available,
             "ota_bin_exists": bool(_find_local_ota_bin()) or bool(fw_ota_url),
+            "auto_update_enabled": auto_update_enabled,
             "start_with_windows": self._cached_startup_enabled,
         }
 
@@ -948,9 +1210,157 @@ class SproutApi:
     def set_gestures(self, double_tap: int, long_press: int) -> dict[str, Any]:
         self.transport.send_command({
             "cmd": "set_gestures",
-            "double_tap": max(0, min(3, int(double_tap))),
+            "double_tap": max(0, min(4, int(double_tap))),
             "long_press": max(0, min(2, int(long_press))),
         })
+        return self.get_state()
+
+    # --- Multi-Cube Discovery & 6-Digit PIN Pairing ---
+
+    def scan_cubes(self) -> dict[str, Any]:
+        self._cached_usb_ports = list_serial_ports()
+        self._last_usb_list_ts = time.monotonic()
+        self._cached_discovered_cubes = self.transport.scan_devices(include_usb=True)
+        return self.get_state()
+
+    def start_pairing(self, device_id: str, ip: str, usb_port: str) -> dict[str, Any]:
+        res = self.transport.pair_start((ip or "").strip(), (usb_port or "").strip(), self._pc_host_label())
+        log.info("start_pairing target=%s ip=%s usb=%s ok=%s", device_id, ip, usb_port, res.get("ok"))
+        state = self.get_state()
+        state["pair_result"] = res
+        return state
+
+    def confirm_pairing(self, device_id: str, ip: str, usb_port: str, pin: str) -> dict[str, Any]:
+        clean_pin = "".join(ch for ch in str(pin or "") if ch.isdigit())
+        if len(clean_pin) != 6:
+            state = self.get_state()
+            state["pair_result"] = {"ok": False, "error": "Enter the 6-digit PIN shown on the cube."}
+            return state
+        res = self.transport.pair_confirm(
+            (ip or "").strip(),
+            (usb_port or "").strip(),
+            clean_pin,
+            self._pc_host_label(),
+        )
+        log.info(
+            "confirm_pairing target=%s ip=%s usb=%s ok=%s code=%s has_token=%s",
+            device_id, ip, usb_port, res.get("ok"), res.get("code"), bool(res.get("token")),
+        )
+        if res.get("ok") and res.get("token") and res.get("device_id"):
+            did = str(res["device_id"]).strip().lower()
+            tok = str(res["token"]).strip()
+            nm = str(res.get("name") or "Sprout")
+            hn = str(res.get("hostname") or f"sprout-{did}.local")
+            rip = str(res.get("ip") or ip or "").strip()
+            with self._settings_lock:
+                self._settings["paired_device_id"] = did
+                self._settings["pair_token"] = tok
+                self._settings["paired_device_name"] = nm
+                self._settings["paired_hostname"] = hn
+                if rip:
+                    self._settings["last_wifi_ip"] = rip
+                self._save_settings()
+            self.transport.set_last_wifi_ip(rip)
+            self.transport.set_pairing(did, tok)
+            self.transport.mark_discovered_paired(did, True)
+            if usb_port:
+                time.sleep(0.15)
+            self.transport.ensure_connected()
+            if self.transport.connection_info["connected"]:
+                self._sync_time_to_cube()
+                self._push_countdown_to_cube()
+                self._push_birthday_to_cube()
+                self.transport.send_command({"cmd": "get_status"})
+            self._cached_discovered_cubes = self.transport.scan_devices(include_usb=True)
+        state = self.get_state()
+        state["pair_result"] = res
+        return state
+
+    def cancel_pairing(self, device_id: str, ip: str, usb_port: str) -> dict[str, Any]:
+        self.transport.pair_cancel((ip or "").strip(), (usb_port or "").strip())
+        return self.get_state()
+
+    def unpair_cube(self) -> dict[str, Any]:
+        old_id = str(self._settings.get("paired_device_id") or "").strip().lower()
+        if self.transport.connection_info["connected"]:
+            try:
+                self.transport.send_command({"cmd": "unpair"}, timeout=2.5)
+            except Exception:
+                pass
+        with self._settings_lock:
+            self._settings["paired_device_id"] = ""
+            self._settings["pair_token"] = ""
+            self._settings["paired_device_name"] = ""
+            self._settings["paired_hostname"] = ""
+            self._settings["last_wifi_ip"] = ""
+            self._save_settings()
+        log.info("unpair_cube completed (old_id=%s)", old_id)
+        self.transport.mark_discovered_paired(old_id, False)
+        self.transport.set_last_wifi_ip("")
+        self.transport.set_pairing("", "")
+        self._cached_discovered_cubes = self.transport.scan_devices(include_usb=True)
+        return self.get_state()
+
+    def usb_reset_pairing(self, usb_port: str) -> dict[str, Any]:
+        res = self.transport.usb_reset_pairing((usb_port or "").strip())
+        log.info("usb_reset_pairing port=%s ok=%s", usb_port, res.get("ok"))
+        if res.get("ok"):
+            did = str(res.get("device_id") or "").lower()
+            self.transport.mark_discovered_paired(did, False)
+            if did and did == str(self._settings.get("paired_device_id") or "").lower():
+                with self._settings_lock:
+                    self._settings["paired_device_id"] = ""
+                    self._settings["pair_token"] = ""
+                    self._settings["paired_device_name"] = ""
+                    self._settings["paired_hostname"] = ""
+                    self._save_settings()
+                self.transport.set_pairing("", "")
+        self._cached_discovered_cubes = self.transport.scan_devices(include_usb=True)
+        state = self.get_state()
+        state["usb_reset_result"] = res
+        return state
+
+    # --- Cube-to-Cube Visits & Socials ---
+
+    def set_visits_settings(self, enabled: bool, auto_visits: bool) -> dict[str, Any]:
+        self.transport.send_command({
+            "cmd": "set_visits",
+            "visits_enabled": bool(enabled),
+            "auto_visits": bool(auto_visits),
+        })
+        return self.get_state()
+
+    def send_visit(self, target_id: str, target_ip: str, target_name: str, duration_sec: int = 180) -> dict[str, Any]:
+        res = self.transport.send_command({
+            "cmd": "visit_send",
+            "target_id": str(target_id or ""),
+            "target_ip": str(target_ip or ""),
+            "target_name": _sanitize_ascii(str(target_name or "Friend"), 18) or "Friend",
+            "duration_sec": max(30, min(600, int(duration_sec))),
+        }, timeout=5.0)
+        state = self.get_state()
+        state["visit_result"] = res or {"ok": False, "error": "Could not send visit"}
+        return state
+
+    def recall_visit(self) -> dict[str, Any]:
+        self.transport.send_command({"cmd": "visit_recall"}, timeout=4.0)
+        return self.get_state()
+
+    def send_buddy_social(self, target_ip: str, kind: str, text: str = "") -> dict[str, Any]:
+        res = self.transport.send_command({
+            "cmd": "visit_social",
+            "target_ip": str(target_ip or ""),
+            "kind": "treat" if str(kind).lower() == "treat" else "wave",
+            "text": _sanitize_ascii(str(text or ""), 44),
+        }, timeout=5.0)
+        state = self.get_state()
+        state["social_result"] = res or {"ok": False, "error": "Could not reach buddy"}
+        return state
+
+    def set_auto_update_enabled(self, enabled: bool) -> dict[str, Any]:
+        with self._settings_lock:
+            self._settings["auto_update_enabled"] = bool(enabled)
+            self._save_settings()
         return self.get_state()
 
     def save_outfit(self, name: str) -> dict[str, Any]:
@@ -1011,6 +1421,19 @@ class SproutApi:
         self.transport.ensure_connected()
         return self.get_state()
 
+    def scan_wifi(self) -> dict[str, Any]:
+        """Scan nearby 2.4 GHz Wi-Fi networks using the cube first, falling back to Windows netsh."""
+        if self.transport.connection_info["connected"]:
+            resp = self.transport.send_command({"cmd": "wifi_scan"}, timeout=9.0)
+            if resp and resp.get("event") == "wifi_scan" and isinstance(resp.get("networks"), list):
+                nets = resp["networks"]
+                if nets:
+                    return {"ok": True, "source": "cube", "networks": nets}
+        nets = _scan_windows_wifi()
+        if nets:
+            return {"ok": True, "source": "windows", "networks": nets}
+        return {"ok": False, "error": "No Wi-Fi networks found (connect cube or enable Wi-Fi on PC)."}
+
     def setup_wifi(self, ssid: str, password: str) -> dict[str, Any]:
         resp = self.transport.send_command(
             {"cmd": "wifi_setup", "ssid": ssid.strip(), "password": password},
@@ -1049,13 +1472,13 @@ class SproutApi:
         return self.get_state()
 
     def flash_cube_first_time(self, port: str, no_reset: bool = True) -> dict[str, Any]:
-        """Built-in first-time USB flasher: downloads merged firmware from GitHub (or local) and flashes via esptool."""
+        """Built-in first-time USB flasher: uses local/bundled merged firmware or GitHub Release."""
         self._ota_pause.set()
         self.transport.stop()
         time.sleep(0.35)
         try:
-            bin_path = MERGED_BIN_PATH
-            if not bin_path.exists():
+            bin_path = _find_local_merged_bin()
+            if bin_path is None:
                 info = self._release_info
                 if not info.get("fw_merged_url"):
                     info = check_latest_release()
@@ -1070,6 +1493,7 @@ class SproutApi:
                 tmp_bin = Path(tempfile.gettempdir()) / "SproutUpdater" / "sprout-firmware-merged.bin"
                 bin_path = download_file(url, tmp_bin, timeout=60.0)
 
+            log.info("Flashing merged firmware %s onto %s (no_reset=%s)", bin_path, port.strip(), no_reset)
             res = flash_merged_firmware_usb(port.strip(), bin_path, no_reset=bool(no_reset))
             return res
         except Exception as exc:
@@ -1081,8 +1505,7 @@ class SproutApi:
             self.transport.start_mdns()
             self._ota_pause.clear()
 
-    def ota_update_firmware(self) -> dict[str, Any]:
-        """One-click wireless OTA firmware update (uses newer GitHub Release or local/bundled build)."""
+    def _resolve_ota_bin(self) -> tuple[Path | None, str, str, str | None]:
         info = self._release_info
         latest_ver = str(info.get("latest_version") or "")
         fw_ota_url = str(info.get("fw_ota_url") or "")
@@ -1091,7 +1514,6 @@ class SproutApi:
         source_desc = ""
         target_ver = APP_VERSION
 
-        # Prefer GitHub Release if it is strictly newer than the bundled/app version
         if fw_ota_url and parse_version(latest_ver) > parse_version(APP_VERSION):
             try:
                 tmp_bin = Path(tempfile.gettempdir()) / "SproutUpdater" / "sprout-firmware.bin"
@@ -1099,7 +1521,7 @@ class SproutApi:
                 source_desc = fw_ota_url
                 target_ver = latest_ver
             except Exception as exc:
-                return {"ok": False, "error": f"Could not download firmware from GitHub: {exc}"}
+                return (None, "", target_ver, f"Could not download firmware from GitHub: {exc}")
         elif local_bin is not None:
             bin_path = local_bin
             source_desc = str(local_bin)
@@ -1118,18 +1540,75 @@ class SproutApi:
                     source_desc = fw_ota_url
                     target_ver = latest_ver
                 except Exception as exc:
-                    return {"ok": False, "error": f"Could not download firmware from GitHub: {exc}"}
-
+                    return (None, "", target_ver, f"Could not download firmware from GitHub: {exc}")
         if bin_path is None or not bin_path.exists():
-            return {"ok": False, "error": "No firmware .bin found locally or in GitHub Releases."}
+            return (None, "", target_ver, "No firmware .bin found locally or in GitHub Releases.")
+        return (bin_path, source_desc, target_ver, None)
 
+    def ota_update_legacy(self, host: str) -> dict[str, Any]:
+        """Upgrade an unpaired legacy v1.1.2 cube (no token endpoint yet) to v1.2.0+."""
+        clean_host = (host or "").strip()
+        if not clean_host:
+            return {"ok": False, "error": "Missing legacy cube IP address."}
+        bin_path, source_desc, target_ver, err = self._resolve_ota_bin()
+        if err or bin_path is None:
+            return {"ok": False, "error": err or "Firmware .bin unavailable."}
+        log.info("Starting legacy OTA: target=v%s host=%s source=%s", target_ver, clean_host, source_desc)
+        try:
+            with open(bin_path, "rb") as f:
+                r = requests.post(
+                    f"http://{clean_host}/api/ota",
+                    files={"firmware": ("firmware.bin", f, "application/octet-stream")},
+                    headers={"Connection": "close"},
+                    timeout=(5, 50),
+                )
+            if r.status_code != 200:
+                return {"ok": False, "error": f"Legacy cube returned HTTP {r.status_code}: {r.text}"}
+            for _ in range(18):
+                time.sleep(1.0)
+                try:
+                    chk = requests.get(
+                        f"http://{clean_host}/api/info",
+                        headers={"Connection": "close"},
+                        timeout=2.0,
+                    )
+                    if chk.status_code == 200:
+                        break
+                except Exception:
+                    pass
+            self._cached_discovered_cubes = self.transport.scan_devices(include_usb=True)
+            state = self.get_state()
+            state["ok"] = True
+            state["ota_message"] = f"Upgraded legacy cube to v{target_ver}! Click Pair to link it."
+            return state
+        except Exception as exc:
+            return {"ok": False, "error": f"Legacy OTA failed ({clean_host}): {exc}"}
+
+    def ota_update_firmware(self) -> dict[str, Any]:
+        """One-click wireless OTA firmware update to the paired cube."""
+        if not self.transport.is_paired:
+            return {"ok": False, "error": "Pair a cube first (or click Update on a legacy cube in discovery)."}
+        bin_path, source_desc, target_ver, err = self._resolve_ota_bin()
+        if err or bin_path is None:
+            return {"ok": False, "error": err or "No firmware .bin found locally or in GitHub Releases."}
+
+        paired_id = str(self._settings.get("paired_device_id") or "").lower()
+        pair_token = str(self._settings.get("pair_token") or "")
         host = (
             self.transport.last_status.get("ip")
             or self.transport.connection_info.get("wifi_host")
+            or self.transport.connection_info.get("mdns_ip")
             or self._settings.get("manual_ip")
             or self._settings.get("last_wifi_ip")
-            or "sprout.local"
+            or (f"sprout-{paired_id}.local" if paired_id else "")
         )
+        if not host:
+            return {"ok": False, "error": "Could not determine paired cube IP address."}
+
+        headers = {"Connection": "close"}
+        if pair_token:
+            headers["X-Sprout-Token"] = pair_token
+
         log.info("Starting wireless OTA: target=v%s host=%s source=%s", target_ver, host, source_desc)
         self._ota_pause.set()
         time.sleep(0.4)
@@ -1138,7 +1617,7 @@ class SproutApi:
                 r = requests.post(
                     f"http://{host}/api/ota",
                     files={"firmware": ("firmware.bin", f, "application/octet-stream")},
-                    headers={"Connection": "close"},
+                    headers=headers,
                     timeout=(5, 50),
                 )
             if r.status_code != 200:
@@ -1148,7 +1627,7 @@ class SproutApi:
                 time.sleep(1.0)
                 try:
                     chk = requests.get(
-                        f"http://{host}/api/status",
+                        f"http://{host}/api/info",
                         headers={"Connection": "close"},
                         timeout=2.0,
                     )

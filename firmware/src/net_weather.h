@@ -13,18 +13,39 @@
 
 class SproutNet {
 public:
-    using CommandHandler = std::function<String(const String& jsonBody)>;
+    using CommandHandler = std::function<String(const String& jsonBody, const String& authToken, int& httpStatus)>;
     using StatusProvider = std::function<String()>;
+    using PublicInfoProvider = std::function<String()>;
+    using TokenVerifier = std::function<bool(const String& authToken)>;
+    using PairHandler = std::function<String(const String& action, const String& jsonBody, int& httpStatus)>;
+    using VisitHandler = std::function<String(const String& action, const String& jsonBody, const String& remoteIp, int& httpStatus)>;
+    using BusyCheck = std::function<bool()>;
 
-    void begin(SproutConfig* cfg, SproutRuntime* rt, CommandHandler cmdHandler, StatusProvider statusProvider) {
+    void begin(
+        SproutConfig* cfg,
+        SproutRuntime* rt,
+        CommandHandler cmdHandler,
+        StatusProvider statusProvider,
+        PublicInfoProvider publicInfoProvider,
+        TokenVerifier tokenVerifier,
+        PairHandler pairHandler,
+        VisitHandler visitHandler,
+        BusyCheck busyCheck
+    ) {
         _cfg = cfg;
         _rt = rt;
         _cmdHandler = cmdHandler;
         _statusProvider = statusProvider;
+        _publicInfoProvider = publicInfoProvider;
+        _tokenVerifier = tokenVerifier;
+        _pairHandler = pairHandler;
+        _visitHandler = visitHandler;
+        _busyCheck = busyCheck;
 
+        const char* host = (_rt && _rt->hostname[0] != '\0') ? _rt->hostname : DEVICE_HOSTNAME;
         WiFi.mode(WIFI_STA);
         WiFi.setSleep(false);
-        WiFi.setHostname(DEVICE_HOSTNAME);
+        WiFi.setHostname(host);
         WiFi.setAutoReconnect(true);
 
         if (strlen(_cfg->wifiSsid) > 0) {
@@ -35,11 +56,12 @@ public:
     // Attempt Wi-Fi connection; when blocking=true (e.g. from wifi_setup), waits up to 12s for an IP
     bool connectWifi(const char* ssid, const char* pass, bool blocking) {
         if (!ssid || strlen(ssid) == 0) return false;
+        const char* host = (_rt && _rt->hostname[0] != '\0') ? _rt->hostname : DEVICE_HOSTNAME;
         WiFi.disconnect(true, true);
         delay(80);
         WiFi.mode(WIFI_STA);
         WiFi.setSleep(false);
-        WiFi.setHostname(DEVICE_HOSTNAME);
+        WiFi.setHostname(host);
         WiFi.begin(ssid, pass ? pass : "");
 
         if (!blocking) return false;
@@ -94,6 +116,91 @@ public:
         }
     }
 
+    void updateMdnsTxt() {
+        if (!_mdnsStarted || !_cfg || !_rt) return;
+        MDNS.addServiceTxt("sprout", "tcp", "id", (const char*)_rt->deviceId);
+        MDNS.addServiceTxt("sprout", "tcp", "name", (const char*)_cfg->name);
+        MDNS.addServiceTxt("sprout", "tcp", "fw", FW_VERSION);
+        MDNS.addServiceTxt("sprout", "tcp", "theme", themeToName(_cfg->theme));
+        MDNS.addServiceTxt("sprout", "tcp", "acc", accessoryToName(_cfg->accessory));
+        MDNS.addServiceTxt("sprout", "tcp", "paired", _cfg->pairToken[0] != '\0' ? "1" : "0");
+        MDNS.addServiceTxt("sprout", "tcp", "visits", _cfg->visitsEnabled ? "1" : "0");
+        bool busy = _busyCheck ? _busyCheck() : false;
+        MDNS.addServiceTxt("sprout", "tcp", "busy", busy ? "1" : "0");
+    }
+
+    int discoverPeers() {
+        if (!_mdnsStarted || !_rt || !_rt->wifiConnected) return 0;
+        int found = MDNS.queryService("sprout", "tcp");
+        if (found <= 0) {
+            _rt->peerCount = 0;
+            return 0;
+        }
+        unsigned long now = millis();
+        uint8_t count = 0;
+        for (int i = 0; i < found && count < SproutRuntime::MAX_PEERS; i++) {
+            String id = MDNS.txt(i, "id");
+            if (id.length() == 0) continue;
+            if (strcasecmp(id.c_str(), _rt->deviceId) == 0) continue;
+            IPAddress ip = MDNS.address(i);
+            if ((uint32_t)ip == 0) continue;
+
+            // Deduplicate by device id
+            bool dup = false;
+            for (uint8_t k = 0; k < count; k++) {
+                if (strcasecmp(_rt->peers[k].id, id.c_str()) == 0) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (dup) continue;
+
+            PeerInfo& p = _rt->peers[count++];
+            strncpy(p.id, id.c_str(), sizeof(p.id) - 1);
+            p.id[sizeof(p.id) - 1] = '\0';
+
+            String nm = MDNS.txt(i, "name");
+            strncpy(p.name, nm.length() > 0 ? nm.c_str() : "Sprout", sizeof(p.name) - 1);
+            p.name[sizeof(p.name) - 1] = '\0';
+
+            String ipStr = ip.toString();
+            strncpy(p.ip, ipStr.c_str(), sizeof(p.ip) - 1);
+            p.ip[sizeof(p.ip) - 1] = '\0';
+
+            String fw = MDNS.txt(i, "fw");
+            strncpy(p.fw, fw.c_str(), sizeof(p.fw) - 1);
+            p.fw[sizeof(p.fw) - 1] = '\0';
+
+            p.theme = themeFromName(MDNS.txt(i, "theme").c_str());
+            p.acc = accessoryFromName(MDNS.txt(i, "acc").c_str());
+            p.visitsEnabled = (MDNS.txt(i, "visits") != "0");
+            p.busy = (MDNS.txt(i, "busy") == "1");
+            p.paired = (MDNS.txt(i, "paired") == "1");
+            p.lastSeenMs = now;
+        }
+        _rt->peerCount = count;
+        return count;
+    }
+
+    bool postPeerJson(const char* peerIp, const char* path, const String& jsonBody, String* replyOut = nullptr) {
+        if (WiFi.status() != WL_CONNECTED || !peerIp || peerIp[0] == '\0' || !path) return false;
+        char url[96];
+        snprintf(url, sizeof(url), "http://%s%s", peerIp, path);
+
+        HTTPClient http;
+        http.setConnectTimeout(1200);
+        http.setTimeout(1800);
+        if (!http.begin(url)) return false;
+        http.addHeader("Content-Type", "application/json");
+        http.addHeader("Connection", "close");
+        int code = http.POST(jsonBody);
+        if (replyOut && code > 0) {
+            *replyOut = http.getString();
+        }
+        http.end();
+        return (code == HTTP_CODE_OK);
+    }
+
     void syncTimeFromEpoch(int64_t epochSec, int32_t tzOffsetSec) {
         _cfg->tzOffsetSec = tzOffsetSec;
         struct timeval tv;
@@ -134,7 +241,6 @@ public:
                     _rt->windKmh = cur["wind_speed_10m"] | _rt->windKmh;
                     _rt->weatherKind = weatherKindFromWmo(_rt->weatherCode);
                     _rt->weatherValid = true;
-                    // Also pick up utc_offset_seconds if available!
                     if (doc["utc_offset_seconds"].is<int>()) {
                         int32_t off = doc["utc_offset_seconds"].as<int32_t>();
                         if (off != _cfg->tzOffsetSec) {
@@ -163,15 +269,20 @@ private:
             MDNS.end();
             _mdnsStarted = false;
         }
-        if (MDNS.begin(DEVICE_HOSTNAME)) {
+        const char* host = (_rt && _rt->hostname[0] != '\0') ? _rt->hostname : DEVICE_HOSTNAME;
+        if (MDNS.begin(host)) {
             MDNS.addService("http", "tcp", 80);
+            MDNS.addService("sprout", "tcp", 80);
             _mdnsStarted = true;
+            updateMdnsTxt();
         }
 
         // Sync NTP time with stored timezone offset
         configTime(_cfg->tzOffsetSec, 0, "pool.ntp.org", "time.nist.gov");
 
         if (!_serverStarted) {
+            static const char* kAuthHeaders[] = { "X-Sprout-Token" };
+            _server.collectHeaders(kAuthHeaders, 1);
             setupRoutes();
             _server.enableDelay(false);
             _server.begin();
@@ -179,21 +290,58 @@ private:
         }
     }
 
+    String extractAuthToken() {
+        String tok = _server.header("X-Sprout-Token");
+        tok.trim();
+        if (tok.length() == 0 && _server.hasArg("token")) {
+            tok = _server.arg("token");
+            tok.trim();
+        }
+        return tok;
+    }
+
     void setupRoutes() {
         _server.on("/", HTTP_GET, [this]() {
+            String pairedLabel = (_cfg->pairToken[0] != '\0') ? "Paired" : "Unpaired";
             String html = "<!doctype html><html><head><meta charset='utf-8'><title>Sprout Desk Buddy</title>"
                           "<style>body{font-family:system-ui;background:#1b221e;color:#f6efe2;display:grid;place-items:center;height:100vh;margin:0}"
                           ".card{background:#252f29;padding:24px 32px;border-radius:18px;border:1px solid #3c4d42;text-align:center;max-width:360px}"
                           "h1{margin:0 0 8px;color:#ea7b6e}p{margin:6px 0;color:#c2d1be}</style></head>"
-                          "<body><div class='card'><h1>Sprout is Online!</h1>"
+                          "<body><div class='card'><h1>" + String(_cfg->name) + " is Online!</h1>"
                           "<p>NM-TV-1.54 Desk Buddy (v" FW_VERSION ")</p>"
+                          "<p>ID: " + String(_rt->deviceId) + " | " + pairedLabel + "</p>"
+                          "<p>Host: " + String(_rt->hostname) + ".local</p>"
                           "<p>IP: " + String(_rt->ipStr) + "</p>"
-                          "<p>Use the Sprout Windows Companion App to customize me.</p></div></body></html>";
+                          "<p>Use the Sprout Windows Companion App to pair and customize me.</p></div></body></html>";
             _server.send(200, "text/html", html);
+        });
+
+        _server.on("/api/info", HTTP_OPTIONS, [this]() {
+            addCors();
+            _server.send(204, "text/plain", "");
+        });
+
+        _server.on("/api/info", HTTP_GET, [this]() {
+            addCors();
+            _server.send(200, "application/json", _publicInfoProvider ? _publicInfoProvider() : "{}");
+        });
+
+        _server.on("/api/status", HTTP_OPTIONS, [this]() {
+            addCors();
+            _server.send(204, "text/plain", "");
         });
 
         _server.on("/api/status", HTTP_GET, [this]() {
             addCors();
+            String tok = extractAuthToken();
+            if (!_tokenVerifier || !_tokenVerifier(tok)) {
+                const char* code = (_cfg->pairToken[0] == '\0') ? "unpaired" : "unauthorized";
+                String body = String("{\"event\":\"error\",\"code\":\"") + code +
+                              "\",\"device_id\":\"" + _rt->deviceId +
+                              "\",\"paired\":" + (_cfg->pairToken[0] != '\0' ? "true" : "false") + "}";
+                _server.send(401, "application/json", body);
+                return;
+            }
             _server.send(200, "application/json", _statusProvider());
         });
 
@@ -204,22 +352,67 @@ private:
 
         _server.on("/api/cmd", HTTP_POST, [this]() {
             addCors();
+            String tok = extractAuthToken();
             String body = _server.arg("plain");
-            String reply = _cmdHandler(body);
-            _server.send(200, "application/json", reply);
+            int httpStatus = 200;
+            String reply = _cmdHandler(body, tok, httpStatus);
+            _server.send(httpStatus, "application/json", reply);
         });
 
-        // Built-in Wireless OTA Update page & endpoint (no need to open the cube ever again!)
+        // 6-digit PIN Pairing routes
+        auto bindPairRoute = [this](const char* path, const char* action) {
+            _server.on(path, HTTP_OPTIONS, [this]() {
+                addCors();
+                _server.send(204, "text/plain", "");
+            });
+            _server.on(path, HTTP_POST, [this, action]() {
+                addCors();
+                int httpStatus = 200;
+                String body = _server.arg("plain");
+                String reply = _pairHandler ? _pairHandler(action, body, httpStatus)
+                                            : "{\"ok\":false,\"error\":\"unsupported\"}";
+                _server.send(httpStatus, "application/json", reply);
+            });
+        };
+        bindPairRoute("/api/pair/start", "start");
+        bindPairRoute("/api/pair/confirm", "confirm");
+        bindPairRoute("/api/pair/cancel", "cancel");
+
+        // Cube-to-cube Visit & Social routes (visual only, never alters settings/Wi-Fi/OTA)
+        auto bindVisitRoute = [this](const char* path, const char* action) {
+            _server.on(path, HTTP_OPTIONS, [this]() {
+                addCors();
+                _server.send(204, "text/plain", "");
+            });
+            _server.on(path, HTTP_POST, [this, action]() {
+                addCors();
+                int httpStatus = 200;
+                String body = _server.arg("plain");
+                String remoteIp = _server.client().remoteIP().toString();
+                String reply = _visitHandler ? _visitHandler(action, body, remoteIp, httpStatus)
+                                             : "{\"ok\":false,\"error\":\"unsupported\"}";
+                _server.send(httpStatus, "application/json", reply);
+            });
+        };
+        bindVisitRoute("/api/visit/arrive", "arrive");
+        bindVisitRoute("/api/visit/leave", "leave");
+        bindVisitRoute("/api/visit/pat", "pat");
+        bindVisitRoute("/api/visit/social", "social");
+
+        // Built-in Wireless OTA Update page & auth-gated endpoint
         _server.on("/ota", HTTP_GET, [this]() {
             String html = "<!doctype html><html><head><meta charset='utf-8'><title>Sprout Wireless Update</title>"
                           "<style>body{font-family:system-ui;background:#1b221e;color:#f6efe2;display:grid;place-items:center;height:100vh;margin:0}"
-                          ".card{background:#252f29;padding:24px 28px;border-radius:16px;border:1px solid #3c4d42;max-width:380px}"
-                          "button{margin-top:12px;background:#e06b60;color:#fff;border:none;padding:10px 16px;border-radius:10px;font-weight:700;cursor:pointer}</style></head>"
+                          ".card{background:#252f29;padding:24px 28px;border-radius:16px;border:1px solid #3c4d42;max-width:380px}</style></head>"
                           "<body><div class='card'><h2>Sprout Wireless OTA Update</h2><p>Current firmware: v" FW_VERSION "</p>"
-                          "<form method='POST' action='/api/ota' enctype='multipart/form-data'>"
-                          "<input type='file' name='firmware' accept='.bin' required><br>"
-                          "<button type='submit'>Upload &amp; Reboot Sprout</button></form></div></body></html>";
+                          "<p>Device ID: " + String(_rt->deviceId) + "</p>"
+                          "<p>Use your paired Sprout Windows Companion App to update this cube securely over Wi-Fi.</p></div></body></html>";
             _server.send(200, "text/html", html);
+        });
+
+        _server.on("/api/ota", HTTP_OPTIONS, [this]() {
+            addCors();
+            _server.send(204, "text/plain", "");
         });
 
         _server.on(
@@ -227,6 +420,14 @@ private:
             HTTP_POST,
             [this]() {
                 addCors();
+                if (_otaUnauthorized) {
+                    _otaUnauthorized = false;
+                    _otaStarted = false;
+                    _otaFinished = false;
+                    _server.send(401, "application/json",
+                                 "{\"ok\":false,\"code\":\"unauthorized\",\"message\":\"Pairing token required for OTA\"}");
+                    return;
+                }
                 bool ok = _otaFinished && !Update.hasError();
                 _otaStarted = false;
                 _otaFinished = false;
@@ -241,21 +442,32 @@ private:
             [this]() {
                 HTTPUpload& upload = _server.upload();
                 if (upload.status == UPLOAD_FILE_START) {
+                    String tok = extractAuthToken();
+                    if (!_tokenVerifier || !_tokenVerifier(tok)) {
+                        _otaUnauthorized = true;
+                        _otaStarted = false;
+                        _otaFinished = false;
+                        return;
+                    }
+                    _otaUnauthorized = false;
                     _otaStarted = Update.begin(UPDATE_SIZE_UNKNOWN);
                     _otaFinished = false;
                 } else if (upload.status == UPLOAD_FILE_WRITE) {
+                    if (_otaUnauthorized) return;
                     if (_otaStarted && Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
                         Update.printError(Serial);
                     }
                 } else if (upload.status == UPLOAD_FILE_END) {
+                    if (_otaUnauthorized) return;
                     _otaFinished = _otaStarted && Update.end(true);
                     if (!_otaFinished) {
                         Update.printError(Serial);
                     }
                 } else if (upload.status == UPLOAD_FILE_ABORTED) {
-                    Update.abort();
+                    if (_otaStarted) Update.abort();
                     _otaStarted = false;
                     _otaFinished = false;
+                    _otaUnauthorized = false;
                 }
             }
         );
@@ -265,7 +477,7 @@ private:
         _server.client().setNoDelay(true);
         _server.sendHeader("Access-Control-Allow-Origin", "*");
         _server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        _server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+        _server.sendHeader("Access-Control-Allow-Headers", "Content-Type, X-Sprout-Token");
     }
 
     void updateLocalClock() {
@@ -274,7 +486,7 @@ private:
         _lastClockCheckMs = now;
 
         time_t raw = time(nullptr);
-        if (raw > 1700000000L) { // Valid epoch (> Nov 2023)
+        if (raw > 1700000000L) {
             time_t local = raw + _cfg->tzOffsetSec;
             struct tm t;
             gmtime_r(&local, &t);
@@ -293,11 +505,17 @@ private:
     SproutRuntime* _rt = nullptr;
     CommandHandler _cmdHandler;
     StatusProvider _statusProvider;
+    PublicInfoProvider _publicInfoProvider;
+    TokenVerifier _tokenVerifier;
+    PairHandler _pairHandler;
+    VisitHandler _visitHandler;
+    BusyCheck _busyCheck;
     WebServer _server{80};
     bool _mdnsStarted = false;
     bool _serverStarted = false;
     bool _otaStarted = false;
     bool _otaFinished = false;
+    bool _otaUnauthorized = false;
     unsigned long _lastRetryMs = 0;
     unsigned long _lastClockCheckMs = 0;
 };
