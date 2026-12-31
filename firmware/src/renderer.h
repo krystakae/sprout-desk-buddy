@@ -147,6 +147,16 @@ private:
         bool hasBubble;
         bool isFocusing;
         bool isConfetti;
+        bool isDizzy;
+        bool isSnowglobe;
+        bool isTumbling;
+        bool isBalancing;
+        bool isCurious;
+        float tumbleElapsedSec;
+        int8_t tumbleDir;
+        bool toyActive;
+        int toyX;
+        int toyBuddyX;
         bool isDancing;
         bool isOnAir;
         bool isBirthday;
@@ -163,10 +173,12 @@ private:
         uint8_t visitorKind;  // 0=none, 1=butterfly, 2=snail, 3=robin, 4=shooting_star
         AccessoryPref activeAcc;
         int glanceX;
+        int tiltShiftX;
         int bobY;
         int squashX;
         int shiverX;
         int danceSwayX;
+        float imuTiltX;
         float tSec;
         uint16_t skyTop;
         uint16_t skyBot;
@@ -179,8 +191,20 @@ private:
         a.isHappy = isSpanActive(now, rt.happyStartMs, rt.happyDurMs) || (rt.moodOverride == MoodOverride::Happy);
         a.isFocusing = rt.timerRunning;
         a.isConfetti = isSpanActive(now, rt.confettiStartMs, rt.confettiDurMs);
+        a.isDizzy = !a.isSleeping && isSpanActive(now, rt.dizzyStartMs, rt.dizzyDurMs);
+        a.isSnowglobe = !a.isSleeping && isSpanActive(now, rt.snowglobeStartMs, rt.snowglobeDurMs);
+        a.isTumbling = !a.isSleeping && isSpanActive(now, rt.tumbleStartMs, rt.tumbleDurMs);
+        a.tumbleElapsedSec = a.isTumbling ? ((now - rt.tumbleStartMs) * 0.001f) : 0.0f;
+        a.tumbleDir = rt.tumbleDir;
+        a.isCurious = isSpanActive(now, rt.curiousStartMs, rt.curiousDurMs);
         a.hasBubble = (rt.bubbleText[0] != '\0') && isSpanActive(now, rt.bubbleStartMs, rt.bubbleDurMs);
         a.activeAcc = resolveActiveAccessory(cfg.accessory, rt.year, rt.month, rt.day);
+        a.imuTiltX = (rt.imuPresent && cfg.imuEnabled) ? rt.imuTiltX : 0.0f;
+        a.isBalancing = !a.isSleeping && !a.isTumbling && !a.isDizzy && (fabsf(a.imuTiltX) >= 0.50f);
+        a.toyActive = rt.toyActive && !a.isSleeping && !a.isTumbling && !a.isDizzy;
+        a.toyX = (int)roundf(rt.toyX);
+        a.toyBuddyX = (int)roundf(rt.toyBuddyX);
+        a.tiltShiftX = (int)roundf(a.imuTiltX * (a.isBalancing ? 26.0f : 18.0f));
 
         // Determine time-of-day sky phase (respecting manual Time-of-Day preview!)
         int h = rt.timeValid ? rt.hour : 14;
@@ -277,9 +301,14 @@ private:
         unsigned long blinkPhase = now % 3800UL;
         a.isBlinking = (blinkPhase > 3620UL && blinkPhase < 3770UL);
 
-        // Occasional gentle glance
+        // Occasional gentle glance (+ responsive glance toward physical cube tilt!)
         int glanceSlot = (now / 4500UL) % 5;
         a.glanceX = (glanceSlot == 1) ? -2 : (glanceSlot == 3 ? 2 : 0);
+        if (fabsf(a.imuTiltX) > 0.14f) {
+            a.glanceX = constrain((int)roundf(a.imuTiltX * 3.0f), -3, 3);
+        } else if (a.isDizzy) {
+            a.glanceX = (int)(sinf(a.tSec * 14.0f) * 3.0f);
+        }
 
         a.isOnAir = (rt.onAir || rt.moodOverride == MoodOverride::OnAir) && !a.isSleeping;
         a.isDancing = (rt.mediaPlaying || rt.moodOverride == MoodOverride::Dancing) && !a.isSleeping && !a.isTornado && !a.isWindy;
@@ -321,7 +350,11 @@ private:
         }
 
         // Bounce & breathing
-        if (a.isHappy && !a.isSleeping) {
+        if (a.isCurious && !a.isSleeping) {
+            float hop = fabsf(sinf(a.tSec * 7.5f));
+            a.bobY = -(int)(hop * 6.0f) - 2;
+            a.squashX = -1;
+        } else if (a.isHappy && !a.isSleeping) {
             float hop = fabsf(sinf(a.tSec * 9.5f));
             a.bobY = -(int)(hop * 10.0f);
             a.squashX = (hop < 0.25f) ? 3 : -1;
@@ -341,6 +374,12 @@ private:
         a.shiverX = (a.isChilly && !a.isSleeping && !a.isHappy && ((now / 120UL) % 14 < 3))
                         ? (((now / 40UL) % 2 == 0) ? -1 : 1)
                         : 0;
+        if (a.isBalancing) {
+            a.shiverX = (int)(sinf(a.tSec * 14.0f) * 3.0f);
+        }
+        if (a.isDizzy) {
+            a.shiverX = (int)(sinf(a.tSec * 18.0f) * 4.0f);
+        }
         return a;
     }
 
@@ -1448,7 +1487,7 @@ private:
             c.drawPixel(bx - 1, by + 2, rgb565(92, 54, 32));
             c.drawPixel(bx + 3, by + 3, rgb565(92, 54, 32));
             c.drawPixel(bx, by - 3, rgb565(254, 224, 168));
-        } else if (ch == CharacterId::Shepherd) {
+        } else if (ch == CharacterId::Dog) {
             // Cute cream dog bone treat
             uint16_t boneDark = rgb565(214, 198, 168);
             uint16_t boneMain = rgb565(252, 246, 232);
@@ -1462,6 +1501,15 @@ private:
             c.fillCircle(bx + 6, by - 3, 3, boneMain);
             c.fillCircle(bx + 6, by + 2, 3, boneMain);
             c.fillRect(bx - 6, by - 3, 12, 5, boneMain);
+        } else if (ch == CharacterId::Kitty) {
+            // Cute crispy golden fish-cracker treat!
+            uint16_t fishMain = rgb565(244, 164, 88);
+            uint16_t fishDark = rgb565(198, 118, 52);
+            c.fillTriangle(bx + 4, by, bx + 11, by - 5, bx + 11, by + 5, fishDark);
+            c.fillEllipse(bx - 1, by + 1, 7, 4, fishDark);
+            c.fillEllipse(bx - 1, by, 7, 4, fishMain);
+            c.drawPixel(bx - 4, by - 1, rgb565(58, 38, 28));
+            c.drawFastVLine(bx + 1, by - 2, 4, fishDark);
         } else {
             drawTreatBerry(c, bx, by);
         }
@@ -1525,18 +1573,34 @@ private:
             c.drawLine(cx - 8, by - 3, cx - 4, by - 3, coat.belly);
             c.drawLine(cx + 4, by - 3, cx + 8, by - 3, coat.belly);
             c.fillCircle(cx, by, 1, coat.accentDark);
-        } else {
-            const CharacterCoat& coat = getShepherdCoat(_activeTheme);
-            // Iconic tall pointy German Shepherd ears peeking inside doghouse
-            c.fillTriangle(cx - 13, by - 8, cx - 4, by - 12, cx - 12, by - 25, coat.accentDark);
-            c.fillTriangle(cx - 11, by - 10, cx - 6, by - 12, cx - 11, by - 21, coat.earInner);
-            c.fillTriangle(cx + 13, by - 8, cx + 4, by - 12, cx + 12, by - 25, coat.accentDark);
-            c.fillTriangle(cx + 11, by - 10, cx + 6, by - 12, cx + 11, by - 21, coat.earInner);
-            // Fluffy tan head with dark forehead/muzzle
+        } else if (ch == CharacterId::Kitty) {
+            const CharacterCoat& coat = getKittyCoat(_activeTheme);
+            // Cute pointy kitty ears + calico patch peeking inside cat cottage
+            c.fillTriangle(cx - 12, by - 8, cx - 3, by - 12, cx - 11, by - 22, coat.furShadow);
+            c.fillTriangle(cx - 11, by - 9, cx - 4, by - 12, cx - 10, by - 20, coat.furMain);
+            c.fillTriangle(cx - 10, by - 10, cx - 6, by - 12, cx - 10, by - 17, coat.earInner);
+            c.fillTriangle(cx + 12, by - 8, cx + 3, by - 12, cx + 11, by - 22, coat.accentDark);
+            c.fillTriangle(cx + 10, by - 10, cx + 6, by - 12, cx + 10, by - 17, coat.earInner);
             c.fillEllipse(cx, by - 3, 14, 11, coat.furShadow);
             c.fillEllipse(cx, by - 4, 13, 10, coat.furMain);
-            c.fillEllipse(cx, by + 1, 6, 4, coat.accentDark);
-            c.fillCircle(cx, by, 2, rgb565(28, 22, 20));
+            c.fillEllipse(cx + 6, by - 9, 5, 4, coat.accentDark);
+            c.drawLine(cx - 7, by - 3, cx - 3, by - 3, pal.eyeDark);
+            c.drawLine(cx + 3, by - 3, cx + 7, by - 3, pal.eyeDark);
+            c.fillCircle(cx, by, 1, coat.earInner);
+            c.drawLine(cx - 14, by - 1, cx - 10, by, coat.furShadow);
+            c.drawLine(cx + 10, by, cx + 14, by - 1, coat.furShadow);
+        } else {
+            const CharacterCoat& coat = getDogCoat(_activeTheme);
+            // Smooth tall shepherd-styled dog ears peeking inside doghouse
+            c.fillTriangle(cx - 13, by - 7, cx - 3, by - 12, cx - 11, by - 24, coat.accentDark);
+            c.fillTriangle(cx - 11, by - 9, cx - 5, by - 12, cx - 10, by - 20, coat.earInner);
+            c.fillTriangle(cx + 13, by - 7, cx + 3, by - 12, cx + 11, by - 24, coat.accentDark);
+            c.fillTriangle(cx + 11, by - 9, cx + 5, by - 12, cx + 10, by - 20, coat.earInner);
+            c.fillEllipse(cx, by - 3, 14, 11, coat.furShadow);
+            c.fillEllipse(cx, by - 4, 13, 10, coat.furMain);
+            c.fillTriangle(cx - 6, by - 13, cx + 6, by - 13, cx, by - 8, coat.accentDark);
+            c.fillEllipse(cx, by + 1, 6, 4, coat.belly);
+            c.fillCircle(cx, by, 2, rgb565(46, 34, 32));
             c.drawLine(cx - 7, by - 3, cx - 3, by - 3, pal.eyeDark);
             c.drawLine(cx + 3, by - 3, cx + 7, by - 3, pal.eyeDark);
             c.fillEllipse(cx - 8, by + 1, 2, 1, pal.blush);
@@ -1780,16 +1844,71 @@ private:
             drawFairyLightsArc(c, now, 4);
         }
         if (anim.isSleeping) {
-            drawSleepingCharacterInDoor(c, CharacterId::Shepherd, doorX, doorTopY + 26, pal, anim, now);
+            drawSleepingCharacterInDoor(c, CharacterId::Dog, doorX, doorTopY + 26, pal, anim, now);
         }
         // Wooden porch step
         c.fillRoundRect(doorX - 19, 189, 38, 5, 2, rgb565(168, 132, 96));
     }
 
+    // --- Cozy Woven Yarn-Basket / Cat-Ear Cottage Home for Kitty ---
+    void drawKittyCottageHome(BandCanvas& c, const ThemePalette& pal, const FrameAnim& anim, unsigned long now) {
+        uint16_t wickerMain = anim.isNight ? rgb565(124, 96, 72) : rgb565(204, 166, 122);
+        uint16_t wickerDark = anim.isNight ? rgb565(84, 62, 46)  : rgb565(156, 118, 82);
+        uint16_t wickerHi   = anim.isNight ? rgb565(146, 116, 88) : rgb565(232, 198, 152);
+        uint16_t roofMain   = anim.isNight ? lerp565(pal.capMain, rgb565(24, 28, 42), 110) : pal.capMain;
+        uint16_t roofDark   = anim.isNight ? lerp565(pal.capDark, rgb565(18, 22, 34), 110) : pal.capDark;
+
+        // Soft ground shadow
+        c.fillEllipse(180, 194, 46, 10, pal.mossDark);
+
+        // Cute woven cat-basket cottage walls
+        c.fillRoundRect(142, 136, 76, 56, 16, wickerDark);
+        c.fillRoundRect(145, 138, 70, 52, 14, wickerMain);
+        for (int wy = 148; wy <= 182; wy += 9) {
+            c.drawFastHLine(148, wy, 64, wickerDark);
+            c.drawFastHLine(148, wy + 1, 64, wickerHi);
+        }
+
+        // Cute cat-ear arched roof cap
+        c.fillTriangle(146, 140, 164, 134, 150, 108, roofDark);
+        c.fillTriangle(149, 138, 162, 134, 152, 114, roofMain);
+        c.fillTriangle(214, 140, 196, 134, 210, 108, roofDark);
+        c.fillTriangle(211, 138, 198, 134, 208, 114, roofMain);
+        c.fillEllipse(180, 137, 42, 15, roofDark);
+        c.fillEllipse(180, 135, 40, 14, roofMain);
+
+        // Arched cozy cushion doorway
+        int doorX = 180, doorTopY = 148;
+        uint16_t doorInside = anim.isSleeping ? rgb565(242, 182, 88) : rgb565(50, 36, 34);
+        c.fillCircle(doorX, doorTopY + 12, 21, wickerDark);
+        c.fillRect(doorX - 21, doorTopY + 12, 42, 30, wickerDark);
+        c.fillCircle(doorX, doorTopY + 13, 18, doorInside);
+        c.fillRect(doorX - 18, doorTopY + 13, 36, 28, doorInside);
+        if (anim.isSleeping) {
+            c.fillCircle(doorX, doorTopY + 18, 14, rgb565(254, 214, 124));
+        }
+
+        // Cute pink yarn ball resting by the doorstep
+        c.fillCircle(142, 191, 6, rgb565(238, 116, 148));
+        c.drawLine(138, 189, 146, 193, rgb565(254, 178, 198));
+        c.drawLine(140, 195, 145, 187, rgb565(198, 82, 114));
+        c.drawLine(136, 194, 129, 196, rgb565(238, 116, 148));
+
+        if (anim.isDecember) {
+            drawFairyLightsArc(c, now, 2);
+        }
+        if (anim.isSleeping) {
+            drawSleepingCharacterInDoor(c, CharacterId::Kitty, doorX, doorTopY + 26, pal, anim, now);
+        }
+        // Soft plush threshold cushion
+        c.fillRoundRect(doorX - 20, 188, 40, 6, 3, rgb565(246, 172, 184));
+    }
+
     void drawCharacterHome(BandCanvas& c, CharacterId ch, const ThemePalette& pal, const FrameAnim& anim, unsigned long now) {
         if (ch == CharacterId::Bunny) drawBunnyBurrow(c, pal, anim, now);
         else if (ch == CharacterId::Raccoon) drawRaccoonDen(c, pal, anim, now);
-        else if (ch == CharacterId::Shepherd) drawDoghouseHome(c, pal, anim, now);
+        else if (ch == CharacterId::Dog) drawDoghouseHome(c, pal, anim, now);
+        else if (ch == CharacterId::Kitty) drawKittyCottageHome(c, pal, anim, now);
         else drawLogHome(c, pal, anim, now);
     }
 
@@ -2606,28 +2725,34 @@ private:
         c.drawPixel(bx - 2, by - 2, rgb565(238, 255, 176));
     }
 
-    void drawShepherdAwake(BandCanvas& c, int cx, int baseY, const ThemePalette& pal, ThemeId themeId, const FrameAnim& anim, const SproutRuntime& rt, bool mini = false) {
-        const CharacterCoat& coat = getShepherdCoat(themeId);
-        int wag = (int)(sinf(anim.tSec * (anim.isHappy || anim.isDancing ? 11.0f : 3.8f)) * (anim.isHappy || anim.isDancing ? 6.0f : 2.5f));
+    // --- Option B: Adorable Sitting Fluffy Shepherd-Styled Dog ---
+    void drawDogAwake(BandCanvas& c, int cx, int baseY, const ThemePalette& pal, ThemeId themeId, const FrameAnim& anim, const SproutRuntime& rt, bool mini = false) {
+        const CharacterCoat& coat = getDogCoat(themeId);
+        uint16_t collarCol = rgb565(222, 76, 70);
+        uint16_t goldTag   = rgb565(254, 216, 98);
+        uint16_t tongueCol = rgb565(246, 124, 142);
+        int wag = (int)(sinf(anim.tSec * (anim.isHappy || anim.isDancing ? 11.0f : 4.0f)) * (anim.isHappy || anim.isDancing ? 6.0f : 2.5f));
         if (mini) {
             int x = cx + anim.shiverX + anim.danceSwayX;
             int y = baseY + anim.bobY;
             c.fillEllipse(x, baseY + 14, 16, 4, pal.mossDark);
-            // Fluffy wagging tail
             c.fillEllipse(x - 14, y + 6 + wag / 2, 6, 3, coat.accentDark);
-            c.fillEllipse(x - 11, y + 8 + wag / 3, 4, 3, coat.furMain);
-            // Tall pointy Shepherd ears
-            c.fillTriangle(x - 12, y - 8, x - 4, y - 10, x - 11, y - 24, coat.accentDark);
-            c.fillTriangle(x - 10, y - 9, x - 6, y - 10, x - 10, y - 19, coat.earInner);
-            c.fillTriangle(x + 12, y - 8, x + 4, y - 10, x + 11, y - 24, coat.accentDark);
-            c.fillTriangle(x + 10, y - 9, x + 6, y - 10, x + 10, y - 19, coat.earInner);
-            // Body & head
+            c.fillEllipse(x - 16, y + 2 + wag / 2, 4, 3, coat.furMain);
+            c.fillTriangle(x - 12, y - 8, x - 3, y - 11, x - 10, y - 24, coat.accentDark);
+            c.fillTriangle(x - 10, y - 9, x - 5, y - 11, x - 9, y - 19, coat.earInner);
+            c.fillTriangle(x + 12, y - 8, x + 3, y - 11, x + 10, y - 24, coat.accentDark);
+            c.fillTriangle(x + 10, y - 9, x + 5, y - 11, x + 9, y - 19, coat.earInner);
+            c.fillEllipse(x - 10, y + 9, 6, 5, coat.accentDark);
+            c.fillEllipse(x + 10, y + 9, 6, 5, coat.accentDark);
             c.fillRoundRect(x - 12, y - 10, 24, 24, 10, coat.furShadow);
             c.fillRoundRect(x - 11, y - 11, 22, 23, 9, coat.furMain);
             c.fillEllipse(x, y + 8, 7, 5, coat.belly);
-            int mFaceY = y - 1;
-            // Cute dark Shepherd muzzle snoot
-            c.fillEllipse(x, mFaceY + 4, 6, 4, coat.accentDark);
+            c.drawFastHLine(x - 9, y + 3, 18, collarCol);
+            c.drawFastHLine(x - 9, y + 4, 18, collarCol);
+            c.fillCircle(x, y + 6, 2, goldTag);
+            int mFaceY = y - 2;
+            c.fillTriangle(x - 5, y - 11, x + 5, y - 11, x, y - 7, coat.accentDark);
+            c.fillEllipse(x, mFaceY + 4, 6, 4, coat.belly);
             if (anim.isSleeping || anim.isBlinking) {
                 c.drawFastHLine(x - 7, mFaceY, 4, pal.eyeDark);
                 c.drawFastHLine(x + 3, mFaceY, 4, pal.eyeDark);
@@ -2642,7 +2767,8 @@ private:
                 c.drawPixel(x - 6, mFaceY - 1, 0xFFFF);
                 c.drawPixel(x + 4, mFaceY - 1, 0xFFFF);
             }
-            c.drawPixel(x, mFaceY + 3, rgb565(28, 22, 20));
+            c.fillCircle(x, mFaceY + 3, 1, rgb565(46, 34, 32));
+            c.drawPixel(x, mFaceY + 5, tongueCol);
             if (anim.isDancing) {
                 uint16_t nCols[2] = {rgb565(254, 216, 118), rgb565(248, 134, 168)};
                 for (int i = 0; i < 2; i++) {
@@ -2658,82 +2784,82 @@ private:
         int y = baseY + anim.bobY;
         int sx = anim.squashX;
 
-        c.fillEllipse(cx, baseY + 34, 28 - abs(anim.bobY) / 2, 7, pal.mossDark);
+        c.fillEllipse(cx, baseY + 32, 31 - abs(anim.bobY) / 2, 7, pal.mossDark);
 
-        // Fluffy dark-tipped wagging German Shepherd tail behind left side
-        c.fillEllipse(x - 22, y + 18 + wag / 3, 9, 6, coat.furShadow);
-        c.fillEllipse(x - 29, y + 12 + wag / 2, 9, 6, coat.furMain);
-        c.fillEllipse(x - 35, y + 6 + wag, 8, 6, coat.accentDark);
+        // Plush curled shepherd tail wagging behind left
+        c.fillEllipse(x - 25, y + 20 + wag / 3, 10, 6, coat.accentDark);
+        c.fillEllipse(x - 32, y + 12 + wag / 2, 9, 6, coat.accentDark);
+        c.fillEllipse(x - 34, y + 6 + wag, 6, 4, coat.furMain);
 
-        // Stubby paws
-        int footLiftL = anim.isHappy ? -3 : 0, footLiftR = anim.isHappy ? -2 : 0;
+        // Seated dark haunches tucked neatly at the sides
+        c.fillEllipse(x - 17 - sx, y + 19, 12, 11, coat.accentDark);
+        c.fillEllipse(x + 17 + sx, y + 19, 12, 11, coat.accentDark);
+        c.fillEllipse(x - 19 - sx, y + 27, 7, 4, coat.furMain);
+        c.fillEllipse(x + 19 + sx, y + 27, 7, 4, coat.furMain);
+
+        // Plump seated puppy chest & fluffy cream chest ruff
+        c.fillEllipse(x, y + 11, 19 + sx, 18, coat.furShadow);
+        c.fillEllipse(x, y + 10, 17 + sx, 17, coat.furMain);
+        c.fillEllipse(x, y + 10, 12, 11, coat.belly);
+
+        // Neat sitting front legs & cream paws
+        int pawLiftL = anim.isHappy ? -4 : 0;
+        int pawLiftR = anim.isHappy ? -2 : 0;
         if (anim.isDancing) {
             bool beatSide = sinf(anim.tSec * 6.5f) > 0.0f;
-            footLiftL = beatSide ? -4 : 0; footLiftR = beatSide ? 0 : -4;
+            pawLiftL = beatSide ? -5 : 0;
+            pawLiftR = beatSide ? 0 : -5;
         }
-        c.fillEllipse(x - 11, y + 30 + footLiftL, 8, 5, coat.furShadow);
-        c.fillEllipse(x + 11, y + 30 + footLiftR, 8, 5, coat.furShadow);
-
-        // Plump tan body with dark back saddle patch & cream chest tuft
-        c.fillRoundRect(x - 21 - sx, y - 10, 42 + sx * 2, 39, 17, coat.furShadow);
-        c.fillRoundRect(x - 19 - sx, y - 11, 38 + sx * 2, 36, 16, coat.furMain);
-        c.fillEllipse(x - 12, y + 8, 10, 12, coat.accentDark);
-        c.fillEllipse(x + 12, y + 8, 10, 12, coat.accentDark);
-        c.fillEllipse(x, y + 17, 13, 10, coat.belly);
-
-        // Connected paws/arms
-        int shL = x - 15 - sx, shR = x + 15 + sx, shY = y + 11;
         if (anim.isTornado) {
-            drawTintedArm(c, shL, shY - 3, x - 26 - sx, y - 9, 5, coat.furMain);
-            drawTintedArm(c, shR, shY - 3, x + 26 + sx, y - 9, 5, coat.furMain);
-        } else if (anim.isHappy) {
-            drawTintedArm(c, shL, shY - 2, x - 28 - sx, y + 1, 5, coat.furMain);
-            drawTintedArm(c, shR, shY - 2, x + 28 + sx, y + 1, 5, coat.furMain);
+            drawTintedArm(c, x - 12, y + 8, x - 26 - sx, y - 8, 4, coat.furMain);
+            drawTintedArm(c, x + 12, y + 8, x + 26 + sx, y - 8, 4, coat.furMain);
         } else if (anim.hasBubble && rt.bubbleKind == BubbleKind::Hydrate) {
-            drawTintedArm(c, shL, shY, x - 24 - sx, y + 15, 5, coat.furMain);
-            drawTintedArm(c, shR, shY - 1, x + 28 + sx, y + 5, 5, coat.furMain);
-            int dx = x + 34, dy = y - 2;
+            c.fillRoundRect(x - 11, y + 12, 8, 18, 4, coat.furMain);
+            c.fillEllipse(x - 7, y + 29, 5, 4, coat.belly);
+            drawTintedArm(c, x + 11, y + 10, x + 26 + sx, y + 3, 4, coat.furMain);
+            int dx = x + 33, dy = y - 4;
             c.fillCircle(dx, dy + 3, 6, rgb565(92, 194, 248));
             c.fillTriangle(dx - 5, dy + 1, dx + 5, dy + 1, dx, dy - 8, rgb565(92, 194, 248));
             c.fillCircle(dx - 2, dy + 2, 2, rgb565(214, 244, 255));
-        } else if (anim.isDancing) {
-            int wave = (int)(sinf(anim.tSec * 6.5f) * 8.0f);
-            drawTintedArm(c, shL, shY - 1, x - 28 - sx, y + 7 - wave, 5, coat.furMain);
-            drawTintedArm(c, shR, shY - 1, x + 28 + sx, y + 7 + wave, 5, coat.furMain);
         } else {
-            drawTintedArm(c, shL, shY, x - 24 - sx, y + 15, 5, coat.furMain);
-            drawTintedArm(c, shR, shY, x + 24 + sx, y + 15, 5, coat.furMain);
+            c.fillRoundRect(x - 11, y + 12 + pawLiftL, 8, 18, 4, coat.furMain);
+            c.fillRoundRect(x + 3,  y + 12 + pawLiftR, 8, 18, 4, coat.furMain);
+            c.fillEllipse(x - 7, y + 29 + pawLiftL, 5, 4, coat.belly);
+            c.fillEllipse(x + 7, y + 29 + pawLiftR, 5, 4, coat.belly);
         }
 
+        // Cozy red collar + shiny gold dog tag (or warm knit scarf when chilly)
         if (anim.isChilly) {
-            c.fillRoundRect(x - 21 - sx, y + 15, 42 + sx * 2, 7, 3, pal.scarfA);
-            for (int rx = x - 14; rx <= x + 14; rx += 8) c.fillRect(rx, y + 15, 3, 7, pal.scarfB);
-            c.fillRoundRect(x + 8, y + 19, 9, 10, 3, pal.scarfA);
-            c.fillRect(x + 8, y + 24, 9, 3, pal.scarfB);
+            c.fillRoundRect(x - 19 - sx, y - 4, 38 + sx * 2, 7, 3, pal.scarfA);
+            for (int rx = x - 12; rx <= x + 12; rx += 8) c.fillRect(rx, y - 4, 3, 7, pal.scarfB);
+            c.fillRoundRect(x + 7, y + 1, 8, 10, 3, pal.scarfA);
+            c.fillRect(x + 7, y + 6, 8, 3, pal.scarfB);
+        } else {
+            c.fillRoundRect(x - 15, y - 3, 30, 6, 3, collarCol);
+            c.fillCircle(x, y + 4, 4, goldTag);
+            c.drawPixel(x - 1, y + 3, 0xFFFF);
         }
 
-        // Big iconic tall upright pointy German Shepherd ears with gentle perk wiggle
-        int headY = y - 10;
+        // Fluffy shepherd puppy head
+        int headY = y - 18;
         int ew = (int)(sinf(anim.tSec * (anim.isHappy ? 7.5f : 2.2f)) * 2.0f);
-        c.fillTriangle(x - 24, headY - 8, x - 8, headY - 17, x - 22 - ew / 2, headY - 46, coat.accentDark);
-        c.fillTriangle(x - 21, headY - 11, x - 10, headY - 16, x - 20 - ew / 2, headY - 38, coat.earInner);
-        c.fillTriangle(x + 24, headY - 8, x + 8, headY - 17, x + 22 + ew / 2, headY - 46, coat.accentDark);
-        c.fillTriangle(x + 21, headY - 11, x + 10, headY - 16, x + 20 + ew / 2, headY - 38, coat.earInner);
+        c.fillTriangle(x - 21, headY - 4, x - 5, headY - 15, x - 18 - ew / 2, headY - 42, coat.accentDark);
+        c.fillTriangle(x - 18, headY - 8, x - 8, headY - 14, x - 17 - ew / 2, headY - 33, coat.earInner);
+        c.fillTriangle(x + 21, headY - 4, x + 5, headY - 15, x + 18 + ew / 2, headY - 42, coat.accentDark);
+        c.fillTriangle(x + 18, headY - 8, x + 8, headY - 14, x + 17 + ew / 2, headY - 33, coat.earInner);
 
-        // Fluffy round Shepherd head with dark forehead blaze & tan cheeks
-        c.fillEllipse(x, headY + 1, 28 + sx, 22, coat.furShadow);
-        c.fillEllipse(x, headY, 26 + sx, 21, coat.furMain);
-        c.fillEllipse(x, headY - 11, 13, 8, coat.accentDark);
-        // Tan eyebrow dots (classic Shepherd marking!)
-        c.fillCircle(x - 9, headY - 7, 2, coat.belly);
-        c.fillCircle(x + 9, headY - 7, 2, coat.belly);
+        c.fillEllipse(x, headY + 1, 26 + sx, 21, coat.furShadow);
+        c.fillEllipse(x, headY, 25 + sx, 20, coat.furMain);
+        c.fillEllipse(x - 20, headY + 6, 7, 6, coat.furMain);
+        c.fillEllipse(x + 20, headY + 6, 7, 6, coat.furMain);
+        c.fillTriangle(x - 11, headY - 18, x + 11, headY - 18, x, headY - 9, coat.accentDark);
+        c.fillEllipse(x, headY - 17, 11, 4, coat.accentDark);
+        c.fillEllipse(x - 10, headY - 8, 2, 1, coat.accentDark);
+        c.fillEllipse(x + 10, headY - 8, 2, 1, coat.accentDark);
 
-        // Cute dark muzzle patch
-        int faceY = headY + 2;
-        c.fillEllipse(x, faceY + 8, 10, 7, coat.accentDark);
-        c.fillEllipse(x, faceY + 9, 7, 4, coat.furShadow);
+        int faceY = headY + 1;
+        c.fillEllipse(x, faceY + 7, 12, 8, coat.belly);
 
-        // Hat / accessory perched cleanly between ears
         if (!anim.isRainy) {
             if (anim.isBirthday) {
                 int py = headY - 19;
@@ -2745,21 +2871,220 @@ private:
             }
         }
 
-        drawCritterFaceExpr(c, x, faceY, pal, anim, coat.furShadow, rgb565(28, 22, 20), false);
-        drawCritterProps(c, CharacterId::Shepherd, x, y, headY - 4, faceY, pal, anim);
+        drawCritterFaceExpr(c, x, faceY, pal, anim, coat.belly, rgb565(46, 34, 32), false);
+        if (!anim.isTornado && !anim.lightningActive && !anim.isSleeping) {
+            c.fillEllipse(x, faceY + 12, 3, 3, tongueCol);
+        }
+        drawCritterProps(c, CharacterId::Dog, x, y, headY - 4, faceY, pal, anim);
     }
 
-    void drawShepherdTennisFetch(BandCanvas& c, int cx, int baseY, const ThemePalette& pal, ThemeId themeId, const FrameAnim& anim, const SproutRuntime& rt) {
+    // --- Cozy Seated Calico / Tabby Kitty (5th Buddy!) ---
+    void drawKittyAwake(BandCanvas& c, int cx, int baseY, const ThemePalette& pal, ThemeId themeId, const FrameAnim& anim, const SproutRuntime& rt, bool mini = false) {
+        const CharacterCoat& coat = getKittyCoat(themeId);
+        uint16_t collarCol = rgb565(238, 114, 152);
+        uint16_t goldBell  = rgb565(254, 218, 96);
+        int swish = (int)(sinf(anim.tSec * (anim.isHappy || anim.isDancing ? 7.0f : 2.6f)) * (anim.isHappy ? 5.0f : 3.0f));
+        if (mini) {
+            int x = cx + anim.shiverX + anim.danceSwayX;
+            int y = baseY + anim.bobY;
+            c.fillEllipse(x, baseY + 14, 16, 4, pal.mossDark);
+            c.fillEllipse(x - 14, y + 6 + swish / 2, 5, 3, coat.furShadow);
+            c.fillCircle(x - 17, y + 1 + swish / 2, 3, coat.accentDark);
+            c.fillTriangle(x - 11, y - 8, x - 3, y - 11, x - 10, y - 21, coat.furShadow);
+            c.fillTriangle(x - 10, y - 9, x - 4, y - 11, x - 9, y - 19, coat.furMain);
+            c.fillTriangle(x - 9, y - 10, x - 5, y - 11, x - 9, y - 16, coat.earInner);
+            c.fillTriangle(x + 11, y - 8, x + 3, y - 11, x + 10, y - 21, coat.accentDark);
+            c.fillTriangle(x + 9, y - 10, x + 5, y - 11, x + 9, y - 16, coat.earInner);
+            c.fillRoundRect(x - 12, y - 10, 24, 24, 10, coat.furShadow);
+            c.fillRoundRect(x - 11, y - 11, 22, 23, 9, coat.furMain);
+            c.fillEllipse(x + 5, y - 8, 5, 4, coat.accentDark);
+            c.fillEllipse(x, y + 8, 7, 5, coat.belly);
+            c.drawFastHLine(x - 8, y + 3, 16, collarCol);
+            c.drawFastHLine(x - 8, y + 4, 16, collarCol);
+            c.fillCircle(x, y + 6, 2, goldBell);
+            int mFaceY = y - 2;
+            if (anim.isSleeping || anim.isBlinking) {
+                c.drawFastHLine(x - 7, mFaceY, 4, pal.eyeDark);
+                c.drawFastHLine(x + 3, mFaceY, 4, pal.eyeDark);
+            } else if (anim.isHappy) {
+                c.drawLine(x - 7, mFaceY + 1, x - 5, mFaceY - 1, pal.eyeDark);
+                c.drawLine(x - 5, mFaceY - 1, x - 3, mFaceY + 1, pal.eyeDark);
+                c.drawLine(x + 3, mFaceY + 1, x + 5, mFaceY - 1, pal.eyeDark);
+                c.drawLine(x + 5, mFaceY - 1, x + 7, mFaceY + 1, pal.eyeDark);
+            } else {
+                c.fillCircle(x - 5, mFaceY, 2, pal.eyeDark);
+                c.fillCircle(x + 5, mFaceY, 2, pal.eyeDark);
+                c.drawPixel(x - 6, mFaceY - 1, 0xFFFF);
+                c.drawPixel(x + 4, mFaceY - 1, 0xFFFF);
+            }
+            c.drawPixel(x, mFaceY + 3, coat.earInner);
+            c.drawFastHLine(x - 13, mFaceY + 2, 4, coat.furShadow);
+            c.drawFastHLine(x + 9,  mFaceY + 2, 4, coat.furShadow);
+            if (anim.isDancing) {
+                uint16_t nCols[2] = {rgb565(254, 216, 118), rgb565(248, 134, 168)};
+                for (int i = 0; i < 2; i++) {
+                    float p = fmodf(anim.tSec * 0.85f + i * 0.5f, 1.0f);
+                    drawMusicNote(c, cx + (i == 0 ? -28 : 24), baseY - 12 - (int)(p * 22.0f), nCols[i]);
+                }
+            }
+            if (anim.isOnAir) drawCritterHeadphones(c, x, y - 4, mFaceY, true);
+            return;
+        }
+
+        int x = cx + anim.shiverX + anim.danceSwayX;
+        int y = baseY + anim.bobY;
+        int sx = anim.squashX;
+
+        c.fillEllipse(cx, baseY + 32, 30 - abs(anim.bobY) / 2, 7, pal.mossDark);
+
+        // Graceful curled S-curve swishing kitty tail on left
+        c.fillEllipse(x - 24, y + 20 + swish / 4, 8, 5, coat.furShadow);
+        c.fillEllipse(x - 31, y + 12 + swish / 2, 6, 7, coat.furMain);
+        c.fillCircle(x - 30 + swish / 2, y + 3 + swish / 2, 5, coat.accentDark);
+
+        // Seated cat haunches tucked at sides
+        c.fillEllipse(x - 16 - sx, y + 19, 11, 10, coat.accentDark);
+        c.fillEllipse(x + 16 + sx, y + 19, 11, 10, coat.furShadow);
+        c.fillEllipse(x - 18 - sx, y + 27, 6, 4, coat.belly);
+        c.fillEllipse(x + 18 + sx, y + 27, 6, 4, coat.belly);
+
+        // Soft seated kitty chest + snowy belly fluff
+        c.fillEllipse(x, y + 11, 18 + sx, 17, coat.furShadow);
+        c.fillEllipse(x, y + 10, 16 + sx, 16, coat.furMain);
+        c.fillEllipse(x, y + 11, 11, 11, coat.belly);
+
+        int pawLiftL = anim.isHappy ? -4 : 0;
+        int pawLiftR = anim.isHappy ? -2 : 0;
+        if (anim.isDancing) {
+            bool beatSide = sinf(anim.tSec * 6.5f) > 0.0f;
+            pawLiftL = beatSide ? -5 : 0;
+            pawLiftR = beatSide ? 0 : -5;
+        }
+        if (anim.isTornado) {
+            drawTintedArm(c, x - 11, y + 8, x - 25 - sx, y - 8, 4, coat.furMain);
+            drawTintedArm(c, x + 11, y + 8, x + 25 + sx, y - 8, 4, coat.furMain);
+        } else if (anim.hasBubble && rt.bubbleKind == BubbleKind::Hydrate) {
+            c.fillRoundRect(x - 10, y + 12, 7, 17, 3, coat.furMain);
+            c.fillEllipse(x - 6, y + 29, 5, 3, coat.belly);
+            drawTintedArm(c, x + 10, y + 10, x + 25 + sx, y + 3, 4, coat.furMain);
+            int dx = x + 32, dy = y - 4;
+            c.fillCircle(dx, dy + 3, 6, rgb565(92, 194, 248));
+            c.fillTriangle(dx - 5, dy + 1, dx + 5, dy + 1, dx, dy - 8, rgb565(92, 194, 248));
+            c.fillCircle(dx - 2, dy + 2, 2, rgb565(214, 244, 255));
+        } else {
+            c.fillRoundRect(x - 10, y + 12 + pawLiftL, 7, 17, 3, coat.furMain);
+            c.fillRoundRect(x + 3,  y + 12 + pawLiftR, 7, 17, 3, coat.furMain);
+            c.fillEllipse(x - 6, y + 29 + pawLiftL, 5, 3, coat.belly);
+            c.fillEllipse(x + 6, y + 29 + pawLiftR, 5, 3, coat.belly);
+        }
+
+        if (anim.isChilly) {
+            c.fillRoundRect(x - 18 - sx, y - 4, 36 + sx * 2, 7, 3, pal.scarfA);
+            for (int rx = x - 12; rx <= x + 12; rx += 8) c.fillRect(rx, y - 4, 3, 7, pal.scarfB);
+            c.fillRoundRect(x + 7, y + 1, 8, 10, 3, pal.scarfA);
+            c.fillRect(x + 7, y + 6, 8, 3, pal.scarfB);
+        } else {
+            c.fillRoundRect(x - 14, y - 3, 28, 5, 2, collarCol);
+            c.fillCircle(x, y + 4, 4, goldBell);
+            c.drawFastHLine(x - 2, y + 5, 4, rgb565(178, 134, 42));
+            c.drawPixel(x - 1, y + 2, 0xFFFF);
+        }
+
+        int headY = y - 18;
+        int tw = (int)(sinf(anim.tSec * (anim.isHappy ? 6.5f : 1.8f)) * 1.5f);
+        c.fillTriangle(x - 22, headY - 3, x - 5, headY - 14, x - 20 - tw / 2, headY - 36, coat.furShadow);
+        c.fillTriangle(x - 20, headY - 5, x - 7, headY - 14, x - 19 - tw / 2, headY - 33, coat.furMain);
+        c.fillTriangle(x - 18, headY - 7, x - 9, headY - 13, x - 17 - tw / 2, headY - 26, coat.earInner);
+        c.fillTriangle(x + 22, headY - 3, x + 5, headY - 14, x + 20 + tw / 2, headY - 36, coat.accentDark);
+        c.fillTriangle(x + 18, headY - 7, x + 9, headY - 13, x + 17 + tw / 2, headY - 26, coat.earInner);
+
+        c.fillEllipse(x, headY + 1, 26 + sx, 21, coat.furShadow);
+        c.fillEllipse(x, headY, 25 + sx, 20, coat.furMain);
+        c.fillEllipse(x + 12, headY - 11, 10, 8, coat.accentDark);
+        c.drawFastVLine(x - 3, headY - 18, 5, coat.furShadow);
+        c.drawFastVLine(x,     headY - 19, 6, coat.furShadow);
+        c.drawFastVLine(x + 3, headY - 18, 5, coat.furShadow);
+
+        int faceY = headY + 2;
+        c.drawLine(x - 27, faceY + 2, x - 18, faceY + 4, coat.furShadow);
+        c.drawLine(x - 28, faceY + 7, x - 18, faceY + 7, coat.furShadow);
+        c.drawLine(x + 18, faceY + 4, x + 27, faceY + 2, coat.furShadow);
+        c.drawLine(x + 18, faceY + 7, x + 28, faceY + 7, coat.furShadow);
+
+        if (!anim.isRainy) {
+            if (anim.isBirthday) {
+                int py = headY - 19;
+                c.fillTriangle(x - 12, py, x + 12, py, x, py - 22, rgb565(248, 134, 172));
+                c.drawLine(x - 8, py - 7, x + 7, py - 7, rgb565(254, 232, 126));
+                c.fillCircle(x, py - 23, 3, rgb565(255, 238, 134));
+            } else {
+                drawAccessory(c, x, headY + 1, anim.activeAcc, pal, anim.tSec);
+            }
+        }
+
+        drawCritterFaceExpr(c, x, faceY, pal, anim, coat.furMain, coat.earInner, false);
+        drawCritterProps(c, CharacterId::Kitty, x, y, headY - 4, faceY, pal, anim);
+    }
+
+    void drawYarnBall(BandCanvas& c, int bx, int by) {
+        c.fillCircle(bx, by, 7, rgb565(238, 108, 146));
+        c.drawCircle(bx, by, 7, rgb565(184, 68, 104));
+        c.drawLine(bx - 5, by - 2, bx + 5, by + 2, rgb565(255, 176, 198));
+        c.drawLine(bx - 4, by + 4, bx + 4, by - 4, rgb565(255, 176, 198));
+        c.drawLine(bx - 2, by - 5, bx + 2, by + 5, rgb565(184, 68, 104));
+    }
+
+    void drawKittyYarnChase(BandCanvas& c, int cx, int baseY, const ThemePalette& pal, ThemeId themeId, const FrameAnim& anim, const SproutRuntime& rt) {
         float te = anim.treatElapsedSec;
         if (te < 7.2f) {
-            // Bouncing neon tennis ball arcs across meadow while Shepherd chases happily!
+            float bxF = 80.0f + sinf(te * 2.4f) * 54.0f;
+            int bx = (int)bxF;
+            int by = 196 - (int)(fabsf(sinf(te * 5.2f)) * 28.0f);
+            float catX = 80.0f + sinf(max(0.0f, te - 0.28f) * 2.4f) * 44.0f;
+            int prevX = 142, prevY = 192;
+            for (int i = 1; i <= 5; i++) {
+                float u = (float)i / 5.0f;
+                int tx = prevX + (int)((bx - prevX) * u);
+                int ty = 196 - (int)(sinf(u * 3.14159f + te * 3.0f) * 8.0f);
+                c.drawLine(prevX, prevY, tx, ty, rgb565(238, 108, 146));
+                prevX = tx; prevY = ty;
+            }
+            FrameAnim chaseAnim = anim;
+            chaseAnim.isHappy = true;
+            chaseAnim.treatMunching = false;
+            chaseAnim.isRainy = false;
+            chaseAnim.bobY = -(int)(fabsf(sinf(te * 10.5f)) * 12.0f);
+            chaseAnim.glanceX = (bx > (int)catX) ? 2 : -2;
+            drawKittyAwake(c, (int)catX, baseY, pal, themeId, chaseAnim, rt, false);
+            c.fillEllipse(bx, 206, 6, 2, pal.mossDark);
+            drawYarnBall(c, bx, by);
+        } else {
+            FrameAnim winAnim = anim;
+            winAnim.isHappy = true;
+            winAnim.treatMunching = false;
+            winAnim.isRainy = false;
+            drawKittyAwake(c, cx, baseY, pal, themeId, winAnim, rt, false);
+            int bx = cx + 28 + winAnim.danceSwayX;
+            int by = baseY + 14 + winAnim.bobY;
+            drawYarnBall(c, bx, by);
+            for (int i = 0; i < 6; i++) {
+                float p = fmodf((te - 7.2f) * 0.8f + i * 0.18f, 1.0f);
+                int hx = cx + (int)(sinf(i * 1.4f + anim.tSec * 2.8f) * 32.0f);
+                int hy = baseY - 36 - (int)(p * 30.0f);
+                drawHeart(c, hx, hy, (i % 2 == 0) ? 4 : 3, (i % 2 == 0) ? pal.heartColor : rgb565(248, 146, 186));
+            }
+        }
+    }
+
+    void drawDogTennisFetch(BandCanvas& c, int cx, int baseY, const ThemePalette& pal, ThemeId themeId, const FrameAnim& anim, const SproutRuntime& rt) {
+        float te = anim.treatElapsedSec;
+        if (te < 7.2f) {
             float bxF = 78.0f + sinf(te * 2.5f) * 52.0f;
             float bounceH = fabsf(sinf(te * 5.0f)) * 46.0f;
             int bx = (int)bxF;
             int by = 198 - (int)bounceH;
             float pupX = 78.0f + sinf(te * 2.5f - 0.55f) * 46.0f;
             int hop = (int)(fabsf(sinf(te * 9.5f)) * 12.0f);
-            // Dust puffs behind sprinting pup
             c.fillCircle((int)pupX - 18, 204, 4, rgb565(232, 228, 212));
             c.fillCircle((int)pupX - 28, 202, 2, rgb565(218, 214, 198));
             FrameAnim chaseAnim = anim;
@@ -2767,18 +3092,17 @@ private:
             chaseAnim.treatMunching = false;
             chaseAnim.isRainy = false;
             chaseAnim.bobY = -hop;
-            drawShepherdAwake(c, (int)pupX, baseY, pal, themeId, chaseAnim, rt, false);
+            drawDogAwake(c, (int)pupX, baseY, pal, themeId, chaseAnim, rt, false);
             c.fillEllipse(bx, 206, 6, 2, pal.mossDark);
             drawTennisBall(c, bx, by);
         } else {
-            // Pup proudly holds the caught tennis ball & bounces with sparkles!
             FrameAnim winAnim = anim;
             winAnim.isHappy = true;
             winAnim.treatMunching = false;
             winAnim.isRainy = false;
-            drawShepherdAwake(c, cx, baseY, pal, themeId, winAnim, rt, false);
+            drawDogAwake(c, cx, baseY, pal, themeId, winAnim, rt, false);
             int bx = cx + 28 + winAnim.danceSwayX;
-            int by = baseY + 6 + winAnim.bobY;
+            int by = baseY + 12 + winAnim.bobY;
             drawTennisBall(c, bx, by);
             for (int i = 0; i < 6; i++) {
                 float p = fmodf((te - 7.2f) * 0.8f + i * 0.18f, 1.0f);
@@ -2792,7 +3116,8 @@ private:
     void drawCharacterAwake(BandCanvas& c, CharacterId ch, int cx, int baseY, const ThemePalette& pal, const FrameAnim& anim, const SproutRuntime& rt, bool mini = false) {
         if (ch == CharacterId::Bunny) drawBunnyAwake(c, cx, baseY, pal, _activeTheme, anim, rt, mini);
         else if (ch == CharacterId::Raccoon) drawRaccoonAwake(c, cx, baseY, pal, _activeTheme, anim, rt, mini);
-        else if (ch == CharacterId::Shepherd) drawShepherdAwake(c, cx, baseY, pal, _activeTheme, anim, rt, mini);
+        else if (ch == CharacterId::Dog) drawDogAwake(c, cx, baseY, pal, _activeTheme, anim, rt, mini);
+        else if (ch == CharacterId::Kitty) drawKittyAwake(c, cx, baseY, pal, _activeTheme, anim, rt, mini);
         else drawSproutAwake(c, cx, baseY, pal, anim, rt, mini);
     }
 
@@ -2803,25 +3128,26 @@ private:
         }
         auto S = [sc](float v) -> int { return max(1, (int)roundf(v * sc)); };
         const CharacterCoat& coat = (ch == CharacterId::Bunny) ? getBunnyCoat(themeId)
-            : (ch == CharacterId::Shepherd ? getShepherdCoat(themeId) : getRaccoonCoat(themeId));
+            : (ch == CharacterId::Dog ? getDogCoat(themeId)
+            : (ch == CharacterId::Kitty ? getKittyCoat(themeId) : getRaccoonCoat(themeId)));
         int x = cx, y = cy;
         if (!panicked) c.fillEllipse(x, y + S(32), S(24), S(6), pal.mossDark);
         int kick = (int)(sinf(tSec * (running ? 26.0f : 20.0f)) * S(5));
         if (ch == CharacterId::Raccoon) {
             c.fillEllipse(x - S(26), y + S(12) + kick / 2, S(12), S(6), coat.accentDark);
             c.fillEllipse(x - S(20), y + S(15), S(8), S(5), coat.furMain);
-        } else if (ch == CharacterId::Shepherd) {
-            c.fillEllipse(x - S(26), y + S(10) + kick / 2, S(11), S(5), coat.accentDark);
-            c.fillEllipse(x - S(20), y + S(14), S(8), S(4), coat.furMain);
+        } else if (ch == CharacterId::Dog || ch == CharacterId::Kitty) {
+            c.fillEllipse(x - S(26), y + S(10) + kick / 2, S(10), S(5), coat.accentDark);
+            c.fillEllipse(x - S(20), y + S(14), S(7), S(4), coat.furMain);
         } else {
             c.fillCircle(x + S(20), y + S(16), S(7), coat.belly);
         }
         c.fillEllipse(x - S(10), y + S(29) + kick, S(7), S(4), ch == CharacterId::Raccoon ? coat.accentDark : coat.furShadow);
         c.fillEllipse(x + S(10), y + S(29) - kick, S(7), S(4), ch == CharacterId::Raccoon ? coat.accentDark : coat.furShadow);
         c.fillRoundRect(x - S(20), y - S(10), S(40), S(36), S(14), coat.furMain);
-        if (ch == CharacterId::Shepherd) {
-            c.fillEllipse(x - S(11), y + S(8), S(8), S(10), coat.accentDark);
-            c.fillEllipse(x + S(11), y + S(8), S(8), S(10), coat.accentDark);
+        if (ch == CharacterId::Dog) {
+            c.fillEllipse(x - S(11), y + S(10), S(8), S(9), coat.accentDark);
+            c.fillEllipse(x + S(11), y + S(10), S(8), S(9), coat.accentDark);
         }
         c.fillEllipse(x, y + S(15), S(11), S(9), coat.belly);
         int headY = y - S(10);
@@ -2830,11 +3156,16 @@ private:
             c.fillEllipse(x - S(13), headY - S(26), S(3), S(11), coat.earInner);
             c.fillEllipse(x + S(13), headY - S(28), S(7), S(18), coat.furMain);
             c.fillEllipse(x + S(13), headY - S(26), S(3), S(11), coat.earInner);
-        } else if (ch == CharacterId::Shepherd) {
-            c.fillTriangle(x - S(22), headY - S(7), x - S(8), headY - S(16), x - S(20), headY - S(42), coat.accentDark);
-            c.fillTriangle(x - S(19), headY - S(10), x - S(10), headY - S(15), x - S(18), headY - S(34), coat.earInner);
-            c.fillTriangle(x + S(22), headY - S(7), x + S(8), headY - S(16), x + S(20), headY - S(42), coat.accentDark);
-            c.fillTriangle(x + S(19), headY - S(10), x + S(10), headY - S(15), x + S(18), headY - S(34), coat.earInner);
+        } else if (ch == CharacterId::Dog) {
+            c.fillTriangle(x - S(21), headY - S(5), x - S(6), headY - S(15), x - S(18), headY - S(40), coat.accentDark);
+            c.fillTriangle(x - S(18), headY - S(8), x - S(9), headY - S(14), x - S(17), headY - S(32), coat.earInner);
+            c.fillTriangle(x + S(21), headY - S(5), x + S(6), headY - S(15), x + S(18), headY - S(40), coat.accentDark);
+            c.fillTriangle(x + S(18), headY - S(8), x + S(9), headY - S(14), x + S(17), headY - S(32), coat.earInner);
+        } else if (ch == CharacterId::Kitty) {
+            c.fillTriangle(x - S(20), headY - S(4), x - S(6), headY - S(14), x - S(18), headY - S(34), coat.furShadow);
+            c.fillTriangle(x - S(17), headY - S(7), x - S(9), headY - S(13), x - S(16), headY - S(26), coat.earInner);
+            c.fillTriangle(x + S(20), headY - S(4), x + S(6), headY - S(14), x + S(18), headY - S(34), coat.accentDark);
+            c.fillTriangle(x + S(17), headY - S(7), x + S(9), headY - S(13), x + S(16), headY - S(26), coat.earInner);
         } else {
             c.fillCircle(x - S(18), headY - S(16), S(8), coat.accentDark);
             c.fillCircle(x - S(18), headY - S(16), S(5), coat.earInner);
@@ -2846,8 +3177,8 @@ private:
         if (ch == CharacterId::Raccoon) {
             c.fillEllipse(x - S(9), fy, S(9), S(6), coat.accentDark);
             c.fillEllipse(x + S(9), fy, S(9), S(6), coat.accentDark);
-        } else if (ch == CharacterId::Shepherd) {
-            c.fillEllipse(x, fy + S(7), S(9), S(6), coat.accentDark);
+        } else if (ch == CharacterId::Dog) {
+            c.fillEllipse(x, fy + S(7), S(9), S(6), coat.belly);
         }
         if (panicked) {
             uint16_t ec = ch == CharacterId::Raccoon ? 0xFFFF : pal.eyeDark;
@@ -2891,13 +3222,15 @@ private:
             vAnim.isBirthday = false;
             vAnim.isEaster = false;
             if (ch == CharacterId::Bunny) drawBunnyAwake(c, cx, baseY, vPal, vTheme, vAnim, dummyRt, true);
-            else if (ch == CharacterId::Shepherd) drawShepherdAwake(c, cx, baseY, vPal, vTheme, vAnim, dummyRt, true);
+            else if (ch == CharacterId::Dog) drawDogAwake(c, cx, baseY, vPal, vTheme, vAnim, dummyRt, true);
+            else if (ch == CharacterId::Kitty) drawKittyAwake(c, cx, baseY, vPal, vTheme, vAnim, dummyRt, true);
             else drawRaccoonAwake(c, cx, baseY, vPal, vTheme, vAnim, dummyRt, true);
             return;
         }
         // ~0.78 scale buddy sprite matching drawSproutVisitor proportions (no overlap with host at x=56)
         const CharacterCoat& coat = (ch == CharacterId::Bunny) ? getBunnyCoat(vTheme)
-            : (ch == CharacterId::Shepherd ? getShepherdCoat(vTheme) : getRaccoonCoat(vTheme));
+            : (ch == CharacterId::Dog ? getDogCoat(vTheme)
+            : (ch == CharacterId::Kitty ? getKittyCoat(vTheme) : getRaccoonCoat(vTheme)));
         int x = cx;
         int hop = (int)(fabsf(sinf(anim.tSec * 3.6f + 1.2f)) * 4.0f);
         int y = baseY - hop;
@@ -2908,7 +3241,7 @@ private:
             c.fillEllipse(x - 16, y + 14 + sw / 3, 7, 5, coat.furMain);
             c.fillEllipse(x - 21, y + 11 + sw / 2, 7, 5, coat.accentDark);
             c.fillEllipse(x - 26, y + 8 + sw, 6, 4, coat.furMain);
-        } else if (ch == CharacterId::Shepherd) {
+        } else if (ch == CharacterId::Dog || ch == CharacterId::Kitty) {
             int sw = (int)(sinf(anim.tSec * 4.2f + 1.1f) * 3.0f);
             c.fillEllipse(x - 17, y + 13 + sw / 3, 6, 4, coat.furMain);
             c.fillEllipse(x - 24, y + 8 + sw, 6, 4, coat.accentDark);
@@ -2922,9 +3255,16 @@ private:
         c.fillEllipse(x + 9, y + 23, 5, 4, pawCol);
         c.fillRoundRect(x - 16, y - 9, 32, 31, 12, coat.furShadow);
         c.fillRoundRect(x - 15, y - 10, 30, 29, 11, coat.furMain);
-        if (ch == CharacterId::Shepherd) {
-            c.fillEllipse(x - 9, y + 6, 7, 9, coat.accentDark);
-            c.fillEllipse(x + 9, y + 6, 7, 9, coat.accentDark);
+        if (ch == CharacterId::Dog) {
+            c.fillEllipse(x - 11, y + 12, 8, 8, coat.accentDark);
+            c.fillEllipse(x + 11, y + 12, 8, 8, coat.accentDark);
+            c.drawFastHLine(x - 11, y + 2, 22, rgb565(222, 76, 70));
+            c.drawFastHLine(x - 11, y + 3, 22, rgb565(222, 76, 70));
+            c.fillCircle(x, y + 5, 2, rgb565(254, 216, 98));
+        } else if (ch == CharacterId::Kitty) {
+            c.drawFastHLine(x - 10, y + 2, 20, rgb565(238, 114, 152));
+            c.drawFastHLine(x - 10, y + 3, 20, rgb565(238, 114, 152));
+            c.fillCircle(x, y + 5, 2, rgb565(254, 218, 96));
         }
         c.fillEllipse(x, y + 13, 9, 7, coat.belly);
         drawTintedArm(c, x - 12, y + 8, x - 19, y + 12, 4, armCol);
@@ -2940,11 +3280,16 @@ private:
             c.fillEllipse(x + 10 + ew, earY + 1, 7, 16, coat.furShadow);
             c.fillEllipse(x + 10 + ew, earY, 6, 15, coat.furMain);
             c.fillEllipse(x + 10 + ew, earY + 2, 3, 10, coat.earInner);
-        } else if (ch == CharacterId::Shepherd) {
-            c.fillTriangle(x - 19, headY - 6, x - 6, headY - 13, x - 17, headY - 36, coat.accentDark);
-            c.fillTriangle(x - 17, headY - 8, x - 8, headY - 12, x - 16, headY - 29, coat.earInner);
-            c.fillTriangle(x + 19, headY - 6, x + 6, headY - 13, x + 17, headY - 36, coat.accentDark);
-            c.fillTriangle(x + 17, headY - 8, x + 8, headY - 12, x + 16, headY - 29, coat.earInner);
+        } else if (ch == CharacterId::Dog) {
+            c.fillTriangle(x - 18, headY - 5, x - 5, headY - 13, x - 15, headY - 34, coat.accentDark);
+            c.fillTriangle(x - 16, headY - 7, x - 7, headY - 12, x - 14, headY - 27, coat.earInner);
+            c.fillTriangle(x + 18, headY - 5, x + 5, headY - 13, x + 15, headY - 34, coat.accentDark);
+            c.fillTriangle(x + 16, headY - 7, x + 7, headY - 12, x + 14, headY - 27, coat.earInner);
+        } else if (ch == CharacterId::Kitty) {
+            c.fillTriangle(x - 18, headY - 4, x - 5, headY - 12, x - 16, headY - 30, coat.furShadow);
+            c.fillTriangle(x - 15, headY - 7, x - 8, headY - 12, x - 14, headY - 23, coat.earInner);
+            c.fillTriangle(x + 18, headY - 4, x + 5, headY - 12, x + 16, headY - 30, coat.accentDark);
+            c.fillTriangle(x + 15, headY - 7, x + 8, headY - 12, x + 14, headY - 23, coat.earInner);
         } else {
             c.fillCircle(x - 14, headY - 14, 7, coat.accentDark);
             c.fillCircle(x - 14, headY - 14, 4, coat.earInner);
@@ -2960,9 +3305,13 @@ private:
             c.fillEllipse(x + 8, fy, 8, 6, coat.accentDark);
             c.fillRect(x - 4, fy - 3, 8, 5, coat.accentDark);
             c.fillEllipse(x, fy + 6, 7, 4, coat.belly);
-        } else if (ch == CharacterId::Shepherd) {
-            c.fillEllipse(x, headY - 8, 10, 6, coat.accentDark);
-            c.fillEllipse(x, fy + 6, 7, 5, coat.accentDark);
+        } else if (ch == CharacterId::Dog) {
+            c.fillTriangle(x - 8, headY - 14, x + 8, headY - 14, x, headY - 7, coat.accentDark);
+            c.fillEllipse(x, fy + 6, 8, 5, coat.belly);
+        } else if (ch == CharacterId::Kitty) {
+            c.fillEllipse(x + 9, headY - 8, 7, 6, coat.accentDark);
+            c.drawFastHLine(x - 22, fy + 3, 6, coat.furShadow);
+            c.drawFastHLine(x + 16, fy + 3, 6, coat.furShadow);
         }
         if (vAcc != AccessoryPref::None) {
             drawAccessory(c, x, headY + 3, vAcc, vPal, anim.tSec);
@@ -2986,7 +3335,7 @@ private:
             c.drawPixel(x - 8, fy - 1, 0xFFFF);
             c.drawPixel(x + 6, fy - 1, 0xFFFF);
         }
-        c.fillEllipse(x, fy + 4, 2, 1, (ch == CharacterId::Raccoon) ? coat.accentDark : coat.earInner);
+        c.fillEllipse(x, fy + 4, 2, 1, (ch == CharacterId::Raccoon || ch == CharacterId::Dog) ? coat.accentDark : coat.earInner);
         c.drawFastHLine(x - 3, fy + 6, 6, vPal.eyeDark);
     }
 
@@ -3103,6 +3452,192 @@ private:
         c.fillRoundRect(36, 192, barW, 8, 4, rgb565(52, 66, 58));
         if (fillW > 0) {
             c.fillRoundRect(36, 192, fillW, 8, 4, pal.clockAccent);
+        }
+    }
+
+    // --- Guided 3-Step Accelerometer Calibration Overlay ---
+    void drawMiniYellowCube(BandCanvas& c, int cx, int cy, int tiltMode, float tSec) {
+        uint16_t caseMain = rgb565(245, 200, 59);
+        uint16_t caseHi   = rgb565(255, 228, 118);
+        uint16_t caseShad = rgb565(198, 152, 32);
+        uint16_t bezel    = rgb565(32, 38, 36);
+        uint16_t screenBg = rgb565(88, 156, 126);
+        uint16_t capCol   = rgb565(228, 92, 74);
+
+        if (tiltMode == 1) {
+            // Flat on desk
+            c.drawFastHLine(cx - 46, cy + 23, 92, rgb565(118, 146, 128));
+            c.fillRoundRect(cx - 22, cy - 20, 44, 42, 7, caseMain);
+            c.drawRoundRect(cx - 22, cy - 20, 44, 42, 7, caseHi);
+            c.fillRoundRect(cx - 15, cy - 13, 30, 28, 4, bezel);
+            c.fillRect(cx - 12, cy - 10, 24, 22, screenBg);
+            c.fillCircle(cx, cy + 4, 4, rgb565(250, 240, 222));
+            c.fillEllipse(cx, cy - 1, 7, 4, capCol);
+        } else if (tiltMode == 2) {
+            // Tilting left with animated nudge + left arrow
+            int sway = (int)(sinf(tSec * 4.2f) * 3.0f);
+            int bx = cx - 4 + sway;
+            c.fillTriangle(bx - 16, cy - 22, bx + 20, cy - 8, bx - 22, cy + 16, caseMain);
+            c.fillTriangle(bx + 20, cy - 8, bx + 14, cy + 24, bx - 22, cy + 16, caseShad);
+            c.fillCircle(bx - 1, cy + 3, 14, caseMain);
+            c.fillRoundRect(bx - 12, cy - 8, 22, 20, 4, bezel);
+            c.fillRect(bx - 9, cy - 5, 16, 14, screenBg);
+            c.fillEllipse(bx - 1, cy + 1, 5, 3, capCol);
+            // Animated left arrow
+            int ax = cx - 46 - (int)(fabsf(sinf(tSec * 4.5f)) * 7.0f);
+            c.fillTriangle(ax, cy, ax + 11, cy - 8, ax + 11, cy + 8, rgb565(132, 226, 152));
+            c.fillRect(ax + 11, cy - 3, 10, 6, rgb565(132, 226, 152));
+        } else {
+            // Tilting forward (screen facing slightly downward, top yellow face visible)
+            int pitch = (int)(fabsf(sinf(tSec * 4.0f)) * 4.0f);
+            c.fillRoundRect(cx - 24, cy - 20 + pitch, 48, 16, 5, caseHi);
+            c.fillRoundRect(cx - 21, cy - 8 + pitch, 42, 28, 6, caseMain);
+            c.drawRoundRect(cx - 21, cy - 8 + pitch, 42, 28, 6, caseShad);
+            c.fillRoundRect(cx - 14, cy - 2 + pitch, 28, 17, 4, bezel);
+            c.fillRect(cx - 11, cy + 1 + pitch, 22, 11, screenBg);
+            c.fillEllipse(cx, cy + 6 + pitch, 5, 2, capCol);
+            // Animated down/forward arrow on right
+            int ay = cy + 6 + (int)(fabsf(sinf(tSec * 4.5f)) * 7.0f);
+            c.fillTriangle(cx + 42, ay + 12, cx + 34, ay + 1, cx + 50, ay + 1, rgb565(132, 226, 152));
+            c.fillRect(cx + 39, ay - 9, 6, 10, rgb565(132, 226, 152));
+        }
+    }
+
+    void drawImuCalOverlay(BandCanvas& c, const SproutRuntime& rt, const ThemePalette& pal, unsigned long now) {
+        if (rt.imuCalStep == 0) return;
+        float tSec = now * 0.001f;
+
+        c.fillRoundRect(14, 18, 212, 204, 16, rgb565(24, 32, 28));
+        c.drawRoundRect(14, 18, 212, 204, 16, rgb565(245, 200, 59));
+        c.drawRoundRect(15, 19, 210, 202, 15, rgb565(245, 200, 59));
+
+        c.s.setTextDatum(MC_DATUM);
+        if (rt.imuCalStep == 1) {
+            c.s.setTextColor(rgb565(255, 232, 128));
+            c.drawString("Calibrate 1/3", 120, 38, 4);
+            drawMiniYellowCube(c, 120, 96, 1, tSec);
+            c.s.setTextColor(rgb565(254, 246, 232));
+            c.drawString("Set Flat on Desk", 120, 146, 2);
+            c.s.setTextColor(rt.imuCalSteady ? rgb565(142, 232, 158) : pal.clockSubtext);
+            c.drawString(rt.imuCalSteady ? "Hold still..." : "Place upright & steady", 120, 166, 2);
+        } else if (rt.imuCalStep == 2) {
+            c.s.setTextColor(rgb565(255, 232, 128));
+            c.drawString("Calibrate 2/3", 120, 38, 4);
+            drawMiniYellowCube(c, 120, 96, 2, tSec);
+            c.s.setTextColor(rgb565(254, 246, 232));
+            c.drawString("Tilt Cube Left", 120, 146, 2);
+            c.s.setTextColor(rt.imuCalSteady ? rgb565(142, 232, 158) : pal.clockSubtext);
+            c.drawString(rt.imuCalSteady ? "Hold still..." : "Tilt ~45 deg left", 120, 166, 2);
+        } else if (rt.imuCalStep == 3) {
+            c.s.setTextColor(rgb565(255, 232, 128));
+            c.drawString("Calibrate 3/3", 120, 38, 4);
+            drawMiniYellowCube(c, 120, 96, 3, tSec);
+            c.s.setTextColor(rgb565(254, 246, 232));
+            c.drawString("Tilt Forward", 120, 146, 2);
+            c.s.setTextColor(rt.imuCalSteady ? rgb565(142, 232, 158) : pal.clockSubtext);
+            c.drawString(rt.imuCalSteady ? "Hold still..." : "Tip screen toward desk", 120, 166, 2);
+        } else {
+            // Step 4: Live tilt test mirror!
+            c.s.setTextColor(rgb565(142, 232, 158));
+            c.drawString("Calibrated!", 120, 38, 4);
+            c.fillRoundRect(68, 62, 104, 68, 12, rgb565(36, 48, 42));
+            c.drawRoundRect(68, 62, 104, 68, 12, pal.mossLight);
+            c.drawFastHLine(78, 96, 84, rgb565(56, 72, 64));
+            c.drawFastVLine(120, 70, 52, rgb565(56, 72, 64));
+            int dx = constrain((int)roundf(rt.imuTiltX * 36.0f), -36, 36);
+            int dy = constrain((int)roundf(rt.imuTiltY * 20.0f), -20, 20);
+            c.fillRoundRect(120 + dx - 11, 96 + dy - 11, 22, 22, 5, rgb565(245, 200, 59));
+            c.fillRect(120 + dx - 6, 96 + dy - 6, 12, 12, rgb565(46, 118, 92));
+            c.s.setTextColor(rgb565(254, 246, 232));
+            c.drawString("Tilt Cube to Test!", 120, 148, 2);
+            c.s.setTextColor(rgb565(142, 232, 158));
+            c.drawString("Saved! Click Done in app", 120, 168, 2);
+        }
+
+        // Bottom progress bar
+        int barW = 168;
+        int fillW = constrain((barW * (int)rt.imuCalPct) / 100, 0, barW);
+        c.fillRoundRect(36, 192, barW, 10, 5, rgb565(52, 66, 58));
+        if (fillW > 0) {
+            uint16_t barCol = (rt.imuCalStep == 4 || rt.imuCalSteady) ? rgb565(132, 226, 152) : rgb565(245, 200, 59);
+            c.fillRoundRect(36, 192, fillW, 10, 5, barCol);
+        }
+    }
+
+    // --- Fun Motion Toy: Rolling Meadow Toy (Berry / Carrot / Cookie / Tennis Ball) ---
+    void drawRollingToy(BandCanvas& c, CharacterId ch, int tx, int ty, float tSec) {
+        c.fillEllipse(tx, ty + 8, 8, 3, rgb565(48, 82, 56));
+        float spin = tSec * 7.5f;
+        int sx = (int)(cosf(spin) * 3.0f);
+        int sy = (int)(sinf(spin) * 3.0f);
+        if (ch == CharacterId::Bunny) {
+            // Rolling Carrot
+            c.fillEllipse(tx, ty, 8, 5, rgb565(242, 128, 44));
+            c.drawFastVLine(tx - 2, ty - 3, 6, rgb565(204, 96, 26));
+            c.drawFastVLine(tx + 2, ty - 3, 6, rgb565(204, 96, 26));
+            c.fillCircle(tx + (sx >= 0 ? 7 : -7), ty - 1, 3, rgb565(94, 192, 82));
+        } else if (ch == CharacterId::Raccoon) {
+            // Rolling Chocolate-Chip Cookie
+            c.fillCircle(tx, ty, 7, rgb565(214, 166, 104));
+            c.drawCircle(tx, ty, 7, rgb565(168, 122, 68));
+            c.fillCircle(tx + sx, ty + sy, 1, rgb565(74, 46, 30));
+            c.fillCircle(tx - sx, ty - sy, 1, rgb565(74, 46, 30));
+            c.fillCircle(tx - sy, ty + sx, 1, rgb565(74, 46, 30));
+        } else if (ch == CharacterId::Dog) {
+            // Rolling Tennis Ball
+            c.fillCircle(tx, ty, 7, rgb565(198, 238, 64));
+            c.drawCircle(tx, ty, 7, rgb565(142, 184, 38));
+            c.drawLine(tx - 4 + sx / 2, ty - 4, tx + 4 + sx / 2, ty + 4, 0xFFFF);
+        } else if (ch == CharacterId::Kitty) {
+            // Rolling Coral-Pink Yarn Ball!
+            drawYarnBall(c, tx, ty);
+        } else {
+            // Rolling Wild Berry (Sprout)
+            c.fillCircle(tx, ty, 7, rgb565(216, 68, 92));
+            c.fillCircle(tx - 2 + sx / 2, ty - 2 + sy / 2, 2, rgb565(255, 168, 184));
+            c.fillEllipse(tx, ty - 6, 4, 2, rgb565(104, 194, 92));
+        }
+    }
+
+    // --- Fun Motion Toy: Curious "?" Badge on Desk Knock ---
+    void drawCuriousMark(BandCanvas& c, int cx, int cy, float tSec) {
+        int by = cy - (int)(fabsf(sinf(tSec * 7.0f)) * 5.0f);
+        c.fillRoundRect(cx - 11, by - 12, 22, 22, 8, rgb565(254, 246, 228));
+        c.drawRoundRect(cx - 11, by - 12, 22, 22, 8, rgb565(216, 108, 72));
+        c.s.setTextDatum(MC_DATUM);
+        c.s.setTextColor(rgb565(198, 74, 52));
+        c.drawString("?", cx, by - 1, 2);
+    }
+
+    // --- Fun Motion Toy: Snowglobe / Sparkle Shake Swirl ---
+    void drawSnowglobeSwirl(BandCanvas& c, ThemeId theme, const ThemePalette& pal, const FrameAnim& anim, unsigned long now) {
+        static const uint16_t kSparkleCols[4] = {
+            rgb565(255, 242, 148), rgb565(255, 186, 214),
+            rgb565(168, 232, 255), rgb565(255, 252, 240)
+        };
+        bool snowMode = anim.isSnowy || anim.isDecember;
+        bool sakuraMode = (theme == ThemeId::Sakura) || anim.isSpringSakura;
+        bool autumnMode = (theme == ThemeId::Autumn) || anim.isAutumnLeaves;
+        for (int i = 0; i < 22; i++) {
+            float ang = anim.tSec * (2.6f + (i % 4) * 0.45f) + i * 0.62f;
+            float rad = 28.0f + (float)((i * 19) % 92) + sinf(anim.tSec * 3.1f + i) * 10.0f;
+            int px = 120 + (int)(cosf(ang) * rad);
+            int py = 122 + (int)(sinf(ang) * rad * 0.85f);
+            if (px < 4 || px > 236 || py < 28 || py > 234) continue;
+            if (snowMode) {
+                c.fillCircle(px, py, (i % 3 == 0) ? 2 : 1, 0xFFFF);
+            } else if (sakuraMode) {
+                c.fillEllipse(px, py, 3, 2, (i % 2 == 0) ? rgb565(255, 188, 212) : rgb565(255, 232, 242));
+            } else if (autumnMode) {
+                c.fillEllipse(px, py, 3, 2, (i % 2 == 0) ? rgb565(242, 142, 58) : rgb565(222, 86, 56));
+            } else {
+                uint16_t sc = kSparkleCols[i % 4];
+                c.fillCircle(px, py, (i % 3 == 0) ? 2 : 1, sc);
+                if (i % 4 == 0) {
+                    c.drawPixel(px - 3, py, 0xFFFF);
+                    c.drawPixel(px + 3, py, 0xFFFF);
+                }
+            }
         }
     }
 
@@ -3303,9 +3838,12 @@ private:
             } else if (anim.treatKind == 5 && cfg.character == CharacterId::Raccoon) {
                 // Raccoon Hidden Treat #5: Trashcan Treasure Dive with bitten apple core!
                 drawRaccoonTrashcanDive(c, 60, 204, pal, cfg.theme, anim, rt);
-            } else if (anim.treatKind == 5 && cfg.character == CharacterId::Shepherd) {
-                // Shepherd Hidden Treat #5: Tennis Ball Fetch Zoomies!
-                drawShepherdTennisFetch(c, 78, 172, pal, cfg.theme, anim, rt);
+            } else if (anim.treatKind == 5 && cfg.character == CharacterId::Dog) {
+                // Dog Hidden Treat #5: Tennis Ball Fetch Zoomies!
+                drawDogTennisFetch(c, 78, 172, pal, cfg.theme, anim, rt);
+            } else if (anim.treatKind == 5 && cfg.character == CharacterId::Kitty) {
+                // Kitty Hidden Treat #5: Yarn Ball Chase!
+                drawKittyYarnChase(c, 78, 172, pal, cfg.theme, anim, rt);
             } else if (anim.treatKind == 5 && cfg.character == CharacterId::Sprout) {
                 // Sprout Hidden Treat #5: Glowing Fairy Ring of pastel mini mushrooms!
                 drawSproutFairyRing(c, 78, 172, pal, anim, rt);
@@ -3317,13 +3855,48 @@ private:
                     c.fillCircle(zx + dir * (di * 12), 198 - (di % 2) * 4, 5 - di, (di == 1) ? rgb565(254, 232, 152) : rgb565(238, 232, 214));
                 }
                 drawCharacterAwake(c, cfg.character, zx, 172, pal, anim, rt, false);
+            } else if (anim.isTumbling) {
+                // Steep-tilt playful roly-poly tumble & bounce back up!
+                float u = constrain(anim.tumbleElapsedSec / 1.45f, 0.0f, 1.0f);
+                int dir = (anim.tumbleDir >= 0) ? 1 : -1;
+                int tx;
+                int ty;
+                if (u < 0.72f) {
+                    float p = u / 0.72f;
+                    tx = constrain(78 + (int)(dir * p * 74.0f), 36, 204);
+                    int bounce = -(int)(fabsf(sinf(p * 9.42f)) * 18.0f);
+                    ty = 182 + bounce;
+                    // Trailing meadow dust puffs
+                    for (int di = 1; di <= 3; di++) {
+                        int dux = constrain(tx - dir * (di * 15), 14, 226);
+                        c.fillCircle(dux, 204 - (di % 2) * 5, 6 - di, rgb565(234, 230, 212));
+                    }
+                    drawCharacterScaled(c, cfg.character, cfg.theme, tx, ty, 0.86f, pal, true, true, anim.tSec);
+                } else {
+                    float p = (u - 0.72f) / 0.28f;
+                    int endX = constrain(78 + dir * 74, 36, 204);
+                    tx = endX + (int)((78 - endX) * p);
+                    drawCharacterAwake(c, cfg.character, tx, 172, pal, anim, rt, false);
+                }
             } else {
-                drawCharacterAwake(c, cfg.character, 78, 172, pal, anim, rt, false);
+                int standX = anim.toyActive
+                    ? constrain(anim.toyBuddyX, 38, 202)
+                    : constrain(78 + anim.tiltShiftX, 40, 134);
+                drawCharacterAwake(c, cfg.character, standX, 172, pal, anim, rt, false);
+                if (anim.toyActive) {
+                    drawRollingToy(c, cfg.character, anim.toyX, 204, anim.tSec);
+                }
+                if (anim.isDizzy) {
+                    drawDizzyStars(c, standX, 116, anim.tSec);
+                }
+                if (anim.isCurious) {
+                    drawCuriousMark(c, standX + 26, 118, anim.tSec);
+                }
                 if (anim.treatKind == 1) {
                     // Treat Easter Egg #1: Shimmering Golden Berry Sparkle Ring!
                     for (int si = 0; si < 8; si++) {
                         float ang = anim.tSec * 3.0f + si * 0.7854f;
-                        int sx2 = 78 + (int)(cosf(ang) * 50.0f);
+                        int sx2 = standX + (int)(cosf(ang) * 50.0f);
                         int sy2 = 158 + (int)(sinf(ang) * 34.0f);
                         uint16_t sc = (si % 2 == 0) ? rgb565(255, 236, 128) : rgb565(255, 168, 206);
                         c.fillCircle(sx2, sy2, 2, sc);
@@ -3332,9 +3905,17 @@ private:
                     }
                 } else if (anim.treatKind == 2) {
                     // Treat Easter Egg #2: Adorable Mini Baby Buddy hops up!
-                    drawCharacterAwake(c, cfg.character, 126, 198, pal, anim, rt, true);
+                    drawCharacterAwake(c, cfg.character, constrain(standX + 48, 88, 162), 198, pal, anim, rt, true);
                 }
             }
+        } else if (anim.isCurious) {
+            // Sleepy curious "?" above cottage doorway on gentle desk knock!
+            drawCuriousMark(c, 178, 142, anim.tSec);
+        }
+
+        // Snowglobe / Sparkle shake swirl foreground!
+        if (anim.isSnowglobe) {
+            drawSnowglobeSwirl(c, cfg.theme, pal, anim, now);
         }
 
         // Treat Easter Egg #3: Three colorful fluttering butterflies!
@@ -3542,6 +4123,7 @@ private:
         }
         drawUnpairHoldBar(c, rt, pal);
         drawPairingOverlay(c, rt, pal, now);
+        drawImuCalOverlay(c, rt, pal, now);
     }
 
     // --- SCENE 2: Cozy Desk Clock & Date Mode ---
@@ -3711,7 +4293,18 @@ private:
             AccessoryPref vAcc = resolveActiveAccessory(rt.peerAcc, rt.year, rt.month, rt.day);
             drawCharacterVisitor(c, rt.peerCharacter, 146, 208, getThemePalette(rt.peerTheme), rt.peerTheme, vAcc, anim, true);
         } else {
-            drawCharacterAwake(c, cfg.character, 120, 208, pal, anim, rt, true);
+            int miniX = constrain(120 + anim.tiltShiftX, 82, 158);
+            drawCharacterAwake(c, cfg.character, miniX, 208, pal, anim, rt, true);
+            if (anim.isDizzy) {
+                drawDizzyStars(c, miniX, 176, anim.tSec);
+            }
+            if (anim.isCurious) {
+                drawCuriousMark(c, miniX + 20, 178, anim.tSec);
+            }
+        }
+
+        if (anim.isSnowglobe) {
+            drawSnowglobeSwirl(c, cfg.theme, pal, anim, now);
         }
 
         // Hearts & speech bubble still work in Clock mode!
@@ -3721,6 +4314,7 @@ private:
         }
         drawUnpairHoldBar(c, rt, pal);
         drawPairingOverlay(c, rt, pal, now);
+        drawImuCalOverlay(c, rt, pal, now);
     }
 
     void drawHeartsBatch(BandCanvas& c, const ThemePalette& pal, const FrameAnim& anim, unsigned long now) {
@@ -3736,8 +4330,23 @@ private:
         }
     }
 
+    void drawDizzyStars(BandCanvas& c, int cx, int cy, float tSec) {
+        static const uint16_t kStarCols[3] = {
+            rgb565(255, 232, 112), rgb565(255, 196, 126), rgb565(255, 248, 178)
+        };
+        for (int i = 0; i < 3; i++) {
+            float ang = tSec * 5.2f + i * 2.0944f;
+            int sx = cx + (int)(cosf(ang) * 20.0f);
+            int sy = cy + (int)(sinf(ang) * 6.0f);
+            uint16_t col = kStarCols[i];
+            c.fillCircle(sx, sy, 2, col);
+            c.drawFastHLine(sx - 4, sy, 9, col);
+            c.drawFastVLine(sx, sy - 4, 9, col);
+        }
+    }
+
     // --- SCENE 3: Cozy PC Apothecary "Potion Jars" Stats View ---
-    void drawPotionJar(BandCanvas& c, int cx, int baseY, const char* label, int pct, uint16_t liqCol, uint16_t liqHi, float tSec, int phaseIdx) {
+    void drawPotionJar(BandCanvas& c, int cx, int baseY, const char* label, int pct, uint16_t liqCol, uint16_t liqHi, float tSec, int phaseIdx, float tiltX = 0.0f, bool sloshing = false) {
         int clamped = (pct < 0) ? 0 : (pct > 100 ? 100 : pct);
         int bw = 46, bh = 74;
         int bx = cx - bw / 2, by = baseY - bh;
@@ -3751,12 +4360,22 @@ private:
             int fillH = max(5, (maxFill * clamped) / 100);
             int fy = baseY - 4 - fillH;
             c.fillRoundRect(bx + 4, fy, bw - 8, fillH, 8, liqCol);
-            c.fillRect(bx + 5, fy, bw - 10, 4, liqHi);
+            int slosh = (int)roundf(tiltX * 5.0f) + (sloshing ? (int)(sinf(tSec * 14.0f + phaseIdx) * 3.0f) : 0);
+            if (slosh == 0) {
+                c.fillRect(bx + 5, fy, bw - 10, 4, liqHi);
+            } else {
+                int yL = constrain(fy - slosh, by + 4, baseY - 6);
+                int yR = constrain(fy + slosh, by + 4, baseY - 6);
+                for (int k = 0; k < 4; k++) {
+                    c.drawLine(bx + 5, yL + k, bx + bw - 6, yR + k, liqHi);
+                }
+            }
+            float bubSpeed = sloshing ? 1.45f : (0.55f + fabsf(tiltX) * 0.45f);
             for (int i = 0; i < 2; i++) {
-                float bp = fmodf(tSec * (0.55f + 0.15f * i) + phaseIdx * 0.37f + i * 0.5f, 1.0f);
-                int bpx = cx - 8 + i * 16 + (int)(sinf(bp * 6.0f + i) * 3.0f);
+                float bp = fmodf(tSec * (bubSpeed + 0.15f * i) + phaseIdx * 0.37f + i * 0.5f, 1.0f);
+                int bpx = cx - 8 + i * 16 + (int)(sinf(bp * 6.0f + i) * 3.0f) + (int)(tiltX * 4.0f);
                 int bpy = (baseY - 8) - (int)(bp * max(4, fillH - 8));
-                c.fillCircle(bpx, bpy, 2, liqHi);
+                c.fillCircle(constrain(bpx, bx + 7, bx + bw - 8), bpy, 2, liqHi);
             }
         }
 
@@ -3801,9 +4420,9 @@ private:
         c.fillRoundRect(12, 146, 216, 20, 5, rgb565(116, 74, 46));
         c.fillRoundRect(12, 146, 216, 4, 2, rgb565(168, 118, 78));
 
-        drawPotionJar(c, 48, 146, "CPU", rt.cpuPct, rgb565(214, 76, 86), rgb565(252, 152, 156), anim.tSec, 0);
-        drawPotionJar(c, 120, 146, "RAM", rt.ramPct, rgb565(74, 178, 118), rgb565(152, 232, 178), anim.tSec, 1);
-        drawPotionJar(c, 192, 146, "GPU", rt.gpuPct, rgb565(152, 108, 224), rgb565(208, 182, 250), anim.tSec, 2);
+        drawPotionJar(c, 48, 146, "CPU", rt.cpuPct, rgb565(214, 76, 86), rgb565(252, 152, 156), anim.tSec, 0, anim.imuTiltX, anim.isDizzy);
+        drawPotionJar(c, 120, 146, "RAM", rt.ramPct, rgb565(74, 178, 118), rgb565(152, 232, 178), anim.tSec, 1, anim.imuTiltX, anim.isDizzy);
+        drawPotionJar(c, 192, 146, "GPU", rt.gpuPct, rgb565(152, 108, 224), rgb565(208, 182, 250), anim.tSec, 2, anim.imuTiltX, anim.isDizzy);
 
         c.fillEllipse(120, 234, 150, 34, pal.hillBack);
         c.fillEllipse(120, 240, 155, 28, pal.hillFront);
@@ -3814,7 +4433,18 @@ private:
             AccessoryPref vAcc = resolveActiveAccessory(rt.peerAcc, rt.year, rt.month, rt.day);
             drawCharacterVisitor(c, rt.peerCharacter, 146, 208, getThemePalette(rt.peerTheme), rt.peerTheme, vAcc, anim, true);
         } else {
-            drawCharacterAwake(c, cfg.character, 120, 208, pal, anim, rt, true);
+            int miniX = constrain(120 + anim.tiltShiftX, 82, 158);
+            drawCharacterAwake(c, cfg.character, miniX, 208, pal, anim, rt, true);
+            if (anim.isDizzy) {
+                drawDizzyStars(c, miniX, 176, anim.tSec);
+            }
+            if (anim.isCurious) {
+                drawCuriousMark(c, miniX + 20, 178, anim.tSec);
+            }
+        }
+
+        if (anim.isSnowglobe) {
+            drawSnowglobeSwirl(c, cfg.theme, pal, anim, now);
         }
 
         drawHeartsBatch(c, pal, anim, now);
@@ -3823,6 +4453,7 @@ private:
         }
         drawUnpairHoldBar(c, rt, pal);
         drawPairingOverlay(c, rt, pal, now);
+        drawImuCalOverlay(c, rt, pal, now);
     }
 
     static void formatShortTime(char* buf, size_t len, int h, int m, bool use24h) {

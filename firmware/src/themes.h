@@ -254,21 +254,42 @@ inline const CharacterCoat& getRaccoonCoat(ThemeId id) {
     return coats[idx];
 }
 
-// Subtle themed coat variants for German Shepherd (classic black-and-tan shifting softly per theme)
-inline const CharacterCoat& getShepherdCoat(ThemeId id) {
+// Subtle themed coat variants for Dog (shepherd-styled golden-tan & espresso shifting softly per theme)
+inline const CharacterCoat& getDogCoat(ThemeId id) {
     static const CharacterCoat coats[6] = {
-        // 0: Classic black-and-tan shepherd
-        { rgb565(218, 168, 104), rgb565(176, 128, 72),  rgb565(248, 224, 184), rgb565(54, 42, 36),    rgb565(226, 166, 154) },
-        // 1: Sakura cream-and-rose shepherd
-        { rgb565(234, 186, 162), rgb565(196, 144, 124), rgb565(254, 236, 224), rgb565(72, 48, 56),    rgb565(246, 164, 186) },
-        // 2: Sage woodland sable shepherd
-        { rgb565(196, 168, 118), rgb565(156, 132, 86),  rgb565(242, 232, 198), rgb565(52, 54, 42),    rgb565(222, 174, 158) },
-        // 3: Autumn cinnamon-red sable shepherd
-        { rgb565(216, 138, 76),  rgb565(172, 98, 48),   rgb565(248, 218, 178), rgb565(58, 36, 28),    rgb565(232, 154, 134) },
-        // 4: Lavender moonlight silver shepherd
-        { rgb565(196, 184, 212), rgb565(156, 142, 176), rgb565(244, 238, 252), rgb565(52, 44, 72),    rgb565(228, 168, 206) },
-        // 5: Blueberry frosted-blue sable shepherd
-        { rgb565(188, 202, 224), rgb565(144, 162, 192), rgb565(242, 246, 255), rgb565(42, 52, 74),    rgb565(228, 168, 186) }
+        // 0: Classic golden-tan & espresso shepherd pup
+        { rgb565(220, 168, 104), rgb565(180, 126, 70),  rgb565(250, 236, 210), rgb565(78, 56, 44),    rgb565(236, 162, 154) },
+        // 1: Sakura cream-and-rose pup
+        { rgb565(236, 188, 166), rgb565(198, 148, 128), rgb565(254, 240, 230), rgb565(88, 58, 66),    rgb565(246, 164, 186) },
+        // 2: Sage woodland sable pup
+        { rgb565(202, 174, 122), rgb565(162, 136, 88),  rgb565(246, 238, 206), rgb565(64, 62, 48),    rgb565(228, 174, 158) },
+        // 3: Autumn cinnamon-red sable pup
+        { rgb565(222, 144, 82),  rgb565(178, 104, 52),  rgb565(252, 226, 188), rgb565(74, 46, 34),    rgb565(236, 158, 138) },
+        // 4: Lavender moonlight silver pup
+        { rgb565(202, 190, 218), rgb565(162, 148, 182), rgb565(246, 242, 254), rgb565(66, 56, 86),    rgb565(232, 170, 208) },
+        // 5: Blueberry frosted-blue sable pup
+        { rgb565(194, 208, 228), rgb565(150, 168, 196), rgb565(244, 248, 255), rgb565(52, 64, 88),    rgb565(232, 170, 188) }
+    };
+    uint8_t idx = static_cast<uint8_t>(id);
+    if (idx >= 6) idx = 0;
+    return coats[idx];
+}
+
+// Subtle themed coat variants for Cozy Calico / Tabby Kitty
+inline const CharacterCoat& getKittyCoat(ThemeId id) {
+    static const CharacterCoat coats[6] = {
+        // 0: Classic warm cream calico kitty (apricot/caramel patches + cream belly)
+        { rgb565(248, 232, 208), rgb565(216, 192, 162), rgb565(255, 248, 238), rgb565(216, 128, 66),  rgb565(246, 168, 178) },
+        // 1: Sakura rosy-cream kitty (soft strawberry-rose patches)
+        { rgb565(252, 234, 238), rgb565(222, 192, 202), rgb565(255, 248, 250), rgb565(224, 126, 156), rgb565(248, 158, 184) },
+        // 2: Sage cozy latte-tabby kitty (warm olive-taupe stripes)
+        { rgb565(238, 234, 214), rgb565(198, 196, 170), rgb565(252, 250, 236), rgb565(124, 138, 98),  rgb565(236, 174, 164) },
+        // 3: Autumn ginger-marmalade tabby kitty
+        { rgb565(244, 174, 96),  rgb565(208, 134, 62),  rgb565(254, 240, 216), rgb565(178, 86, 40),   rgb565(246, 164, 150) },
+        // 4: Lavender twilight lilac-cream kitty
+        { rgb565(238, 230, 250), rgb565(196, 184, 218), rgb565(252, 248, 255), rgb565(138, 112, 188), rgb565(242, 168, 208) },
+        // 5: Blueberry snow-cream kitty (soft periwinkle-blue patches)
+        { rgb565(234, 242, 252), rgb565(188, 202, 224), rgb565(250, 252, 255), rgb565(102, 136, 194), rgb565(242, 170, 192) }
     };
     uint8_t idx = static_cast<uint8_t>(id);
     if (idx >= 6) idx = 0;

@@ -68,15 +68,24 @@ if not SETTINGS_PATH.exists() and LEGACY_SETTINGS_PATH.exists():
 
 FIRMWARE_BIN_PATH = PROJECT_DIR / "firmware" / ".pio" / "build" / "nmtv154" / "firmware.bin"
 MERGED_BIN_PATH = PROJECT_DIR / "dist" / "sprout-firmware-merged.bin"
+SENSORS_FIRMWARE_BIN_PATH = PROJECT_DIR / "firmware" / ".pio" / "build" / "nmtv154_sensors" / "firmware.bin"
+SENSORS_MERGED_BIN_PATH = PROJECT_DIR / "dist" / "sprout-firmware-sensors-merged.bin"
 
 
-def _find_local_ota_bin() -> Path | None:
-    """Return the first available local/bundled sprout-firmware.bin for wireless OTA."""
-    candidates: list[Path] = [FIRMWARE_BIN_PATH]
+def _normalize_fw_variant(variant: str | None) -> str:
+    return "sensors" if str(variant or "").strip().lower() == "sensors" else "standard"
+
+
+def _find_local_ota_bin(variant: str = "standard") -> Path | None:
+    """Return the first available local/bundled OTA firmware.bin for the chosen variant."""
+    is_sensors = (_normalize_fw_variant(variant) == "sensors")
+    fname = "sprout-firmware-sensors.bin" if is_sensors else "sprout-firmware.bin"
+    pio_bin = SENSORS_FIRMWARE_BIN_PATH if is_sensors else FIRMWARE_BIN_PATH
+    candidates: list[Path] = [pio_bin]
     if hasattr(sys, "_MEIPASS"):
-        candidates.append(Path(sys._MEIPASS) / "sprout-firmware.bin")
-    candidates.append(Path(sys.executable).resolve().parent / "sprout-firmware.bin")
-    candidates.append(PROJECT_DIR / "dist" / "sprout-firmware.bin")
+        candidates.append(Path(sys._MEIPASS) / fname)
+    candidates.append(Path(sys.executable).resolve().parent / fname)
+    candidates.append(PROJECT_DIR / "dist" / fname)
     for p in candidates:
         try:
             if p.is_file() and p.stat().st_size > 0:
@@ -86,16 +95,19 @@ def _find_local_ota_bin() -> Path | None:
     return None
 
 
-def _find_local_merged_bin() -> Path | None:
-    """Return the first available local/bundled sprout-firmware-merged.bin for first-time USB flashing."""
+def _find_local_merged_bin(variant: str = "standard") -> Path | None:
+    """Return the first available local/bundled merged 0x0 USB firmware.bin for the chosen variant."""
+    is_sensors = (_normalize_fw_variant(variant) == "sensors")
+    fname = "sprout-firmware-sensors-merged.bin" if is_sensors else "sprout-firmware-merged.bin"
+    dist_bin = SENSORS_MERGED_BIN_PATH if is_sensors else MERGED_BIN_PATH
     candidates: list[Path] = [
-        Path(sys.executable).resolve().parent / "sprout-firmware-merged.bin",
+        Path(sys.executable).resolve().parent / fname,
     ]
     if hasattr(sys, "_MEIPASS"):
-        candidates.append(Path(sys._MEIPASS) / "sprout-firmware-merged.bin")
-    candidates.append(MERGED_BIN_PATH)
-    candidates.append(Path.cwd() / "sprout-firmware-merged.bin")
-    candidates.append(Path.cwd() / "dist" / "sprout-firmware-merged.bin")
+        candidates.append(Path(sys._MEIPASS) / fname)
+    candidates.append(dist_bin)
+    candidates.append(Path.cwd() / fname)
+    candidates.append(Path.cwd() / "dist" / fname)
     for p in candidates:
         try:
             if p.is_file() and p.stat().st_size > 0:
@@ -125,6 +137,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "pair_token": "",
     "paired_device_name": "",
     "paired_hostname": "",
+    "firmware_variant": "standard",  # "standard" | "sensors"
     "auto_update_enabled": True,
     "city": "",
     "lat": None,
@@ -319,6 +332,7 @@ class SproutApi:
 
         self._stop_event = threading.Event()
         self._ota_pause = threading.Event()
+        self._calibrating_imu_until: float = 0.0
         self._weather_busy = threading.Event()
         self._auto_update_busy = threading.Event()
         self._bg_thread: threading.Thread | None = None
@@ -461,8 +475,9 @@ class SproutApi:
                     target_candidates.append(latest_ver)
                 target_fw = max(target_candidates, key=parse_version)
 
-                # 1. Auto-update paired cube firmware over Wi-Fi first
+                # 1. Auto-update paired cube firmware over Wi-Fi first (preserving its active Standard vs Sensors variant!)
                 cube_fw = str(self.transport.last_status.get("fw") or "")
+                cube_var = "sensors" if self.transport.last_status.get("sensors_build") else "standard"
                 if (
                     self.transport.is_paired
                     and self.transport.connection_info["connected"]
@@ -471,8 +486,8 @@ class SproutApi:
                     and target_fw != self._auto_attempted_fw_ver
                 ):
                     self._auto_attempted_fw_ver = target_fw
-                    log.info("Quiet auto-update: updating paired cube v%s -> v%s", cube_fw, target_fw)
-                    res = self.ota_update_firmware()
+                    log.info("Quiet auto-update: updating paired cube (%s) v%s -> v%s", cube_var, cube_fw, target_fw)
+                    res = self.ota_update_firmware(variant=cube_var)
                     if res.get("ok"):
                         self._notify_windows(
                             f"Sprout Cube Updated to v{target_fw}!",
@@ -582,6 +597,9 @@ class SproutApi:
         while not self._stop_event.is_set():
             if self._ota_pause.is_set():
                 self._stop_event.wait(0.5)
+                continue
+            if time.monotonic() < self._calibrating_imu_until:
+                self._stop_event.wait(0.25)
                 continue
 
             was_connected = self.transport.connection_info["connected"]
@@ -956,17 +974,25 @@ class SproutApi:
         if dev_st.get("hostname") and paired_id and str(dev_st.get("device_id") or "").lower() == paired_id.lower():
             paired_host = str(dev_st.get("hostname"))
 
+        selected_variant = _normalize_fw_variant(self._settings.get("firmware_variant"))
         latest_ver = str(self._release_info.get("latest_version") or "")
-        fw_ota_url = str(self._release_info.get("fw_ota_url") or "")
+        url_key = "fw_sensors_ota_url" if selected_variant == "sensors" else "fw_ota_url"
+        fw_ota_url = str(self._release_info.get(url_key) or "")
         target_candidates = [APP_VERSION]
         if fw_ota_url and latest_ver:
             target_candidates.append(latest_ver)
         target_fw_version = max(target_candidates, key=parse_version)
         cube_fw = str(dev_st.get("fw") or "")
+        cube_variant = "sensors" if dev_st.get("sensors_build") else str(dev_st.get("fw_variant") or "standard")
+        variant_mismatch = bool(
+            self.transport.connection_info["connected"]
+            and cube_fw
+            and _normalize_fw_variant(cube_variant) != selected_variant
+        )
         cube_update_available = bool(
             self.transport.connection_info["connected"]
             and cube_fw
-            and parse_version(target_fw_version) > parse_version(cube_fw)
+            and (parse_version(target_fw_version) > parse_version(cube_fw) or variant_mismatch)
         )
         return {
             "app_version": APP_VERSION,
@@ -989,9 +1015,10 @@ class SproutApi:
             "system_stats": dict(self._current_sys_stats),
             "release": dict(self._release_info),
             "usb_ports": list(self._cached_usb_ports),
+            "firmware_variant": selected_variant,
             "target_fw_version": target_fw_version,
             "cube_update_available": cube_update_available,
-            "ota_bin_exists": bool(_find_local_ota_bin()) or bool(fw_ota_url),
+            "ota_bin_exists": bool(_find_local_ota_bin(selected_variant)) or bool(fw_ota_url),
             "auto_update_enabled": auto_update_enabled,
             "start_with_windows": self._cached_startup_enabled,
         }
@@ -1028,9 +1055,15 @@ class SproutApi:
 
     def set_character(self, character: str) -> dict[str, Any]:
         clean = str(character or "sprout").strip().lower()
-        if clean not in ("sprout", "bunny", "raccoon", "shepherd"):
+        if clean == "shepherd":
+            clean = "dog"
+        if clean not in ("sprout", "bunny", "raccoon", "dog", "kitty"):
             clean = "sprout"
         self.transport.send_command({"cmd": "set_character", "character": clean})
+        return self.get_state()
+
+    def sing_sprout(self) -> dict[str, Any]:
+        self.transport.send_command({"cmd": "sing"})
         return self.get_state()
 
     def set_mood(self, mood: str) -> dict[str, Any]:
@@ -1275,6 +1308,106 @@ class SproutApi:
             "double_tap": max(0, min(4, int(double_tap))),
             "long_press": max(0, min(2, int(long_press))),
         })
+        return self.get_state()
+
+    # --- Optional Maker Hardware Mods: Firmware Option, Beeper & MPU-6050 IMU ---
+
+    def set_firmware_variant(self, variant: str) -> dict[str, Any]:
+        clean = _normalize_fw_variant(variant)
+        with self._settings_lock:
+            self._settings["firmware_variant"] = clean
+            self._save_settings()
+        return self.get_state()
+
+    def set_buzzer_settings(
+        self,
+        mode: str,
+        style: str,
+        quiet: bool,
+        muted: bool | None = None,
+        hourly: bool | None = None,
+    ) -> dict[str, Any]:
+        m = str(mode or "tone").strip().lower()
+        m = "off" if m == "off" else "tone"
+        s = str(style or "cozy").strip().lower()
+        if s in ("whisper", "soft"):
+            s = "gentle"
+        elif s in ("bright", "lively"):
+            s = "cheerful"
+        if s not in ("gentle", "cozy", "cheerful"):
+            s = "cozy"
+        payload: dict[str, Any] = {
+            "cmd": "set_buzzer",
+            "mode": m,
+            "style": s,
+            "quiet": bool(quiet),
+        }
+        if muted is not None:
+            payload["muted"] = bool(muted)
+        if hourly is not None:
+            payload["hourly"] = bool(hourly)
+        self.transport.send_command(payload)
+        return self.get_state()
+
+    def set_buzzer_muted(self, muted: bool) -> dict[str, Any]:
+        self.transport.send_command({"cmd": "set_buzzer_muted", "muted": bool(muted)})
+        return self.get_state()
+
+    def test_buzzer(self, sound: str = "pat") -> dict[str, Any]:
+        clean = str(sound or "pat").strip().lower()
+        valid = ("pat", "treat", "timer", "dizzy", "visit", "alert", "boot", "knock", "tumble", "toy", "giggle", "sing", "hourly", "sleep", "wake")
+        if clean not in valid:
+            clean = "pat"
+        self.transport.send_command({"cmd": "test_buzzer", "sound": clean})
+        return self.get_state()
+
+    def set_imu_settings(
+        self,
+        enabled: bool,
+        shake_react: bool,
+        flip_sleep: bool,
+        auto_rotate: bool,
+        invert_tilt: bool,
+        roll_toy: bool = True,
+        knock_react: bool = True,
+    ) -> dict[str, Any]:
+        self.transport.send_command({
+            "cmd": "set_imu",
+            "enabled": bool(enabled),
+            "shake_react": bool(shake_react),
+            "flip_sleep": bool(flip_sleep),
+            "auto_rotate": bool(auto_rotate),
+            "invert_tilt": bool(invert_tilt),
+            "roll_toy": bool(roll_toy),
+            "knock_react": bool(knock_react),
+        })
+        return self.get_state()
+
+    def calibrate_imu(self) -> dict[str, Any]:
+        res = self.transport.send_command({"cmd": "imu_calibrate"}, timeout=4.0)
+        if res and res.get("ok"):
+            self.transport.send_command({"cmd": "get_status"})
+        state = self.get_state()
+        state["imu_cal_result"] = res or {"ok": False, "error": "No response from cube"}
+        return state
+
+    def start_imu_calibration(self) -> dict[str, Any]:
+        self._calibrating_imu_until = time.monotonic() + 10.0
+        res = self.transport.send_command({"cmd": "imu_cal_start"}, timeout=3.0)
+        if not res or not res.get("ok"):
+            self._calibrating_imu_until = 0.0
+            return res or {"ok": False, "error": "No response from cube"}
+        return res
+
+    def poll_imu_calibration(self) -> dict[str, Any]:
+        self._calibrating_imu_until = time.monotonic() + 8.0
+        res = self.transport.send_command({"cmd": "imu_cal_poll"}, timeout=1.5)
+        return res or {"ok": False, "error": "No response from cube"}
+
+    def cancel_imu_calibration(self) -> dict[str, Any]:
+        self._calibrating_imu_until = 0.0
+        self.transport.send_command({"cmd": "imu_cal_cancel"}, timeout=2.0)
+        self.transport.send_command({"cmd": "get_status"}, timeout=2.0)
         return self.get_state()
 
     # --- Multi-Cube Discovery & 6-Digit PIN Pairing ---
@@ -1554,29 +1687,33 @@ class SproutApi:
         self._last_usb_list_ts = time.monotonic()
         return self.get_state()
 
-    def flash_cube_first_time(self, port: str, no_reset: bool = True) -> dict[str, Any]:
+    def flash_cube_first_time(self, port: str, no_reset: bool = True, variant: str = "") -> dict[str, Any]:
         """Built-in first-time USB flasher: uses local/bundled merged firmware or GitHub Release."""
+        chosen_var = _normalize_fw_variant(variant or self._settings.get("firmware_variant"))
+        is_sensors = (chosen_var == "sensors")
+        url_key = "fw_sensors_merged_url" if is_sensors else "fw_merged_url"
+        dl_name = "sprout-firmware-sensors-merged.bin" if is_sensors else "sprout-firmware-merged.bin"
         self._ota_pause.set()
         self.transport.stop()
         time.sleep(0.35)
         try:
-            bin_path = _find_local_merged_bin()
+            bin_path = _find_local_merged_bin(chosen_var)
             if bin_path is None:
                 info = self._release_info
-                if not info.get("fw_merged_url"):
+                if not info.get(url_key):
                     info = check_latest_release()
                     if info.get("ok"):
                         self._release_info = info
-                url = str(info.get("fw_merged_url") or "")
+                url = str(info.get(url_key) or "")
                 if not url:
                     return {
                         "ok": False,
-                        "error": "No merged firmware found locally or on GitHub Releases yet.",
+                        "error": f"No {chosen_var} merged firmware found locally or on GitHub Releases yet.",
                     }
-                tmp_bin = Path(tempfile.gettempdir()) / "SproutUpdater" / "sprout-firmware-merged.bin"
+                tmp_bin = Path(tempfile.gettempdir()) / "SproutUpdater" / dl_name
                 bin_path = download_file(url, tmp_bin, timeout=60.0)
 
-            log.info("Flashing merged firmware %s onto %s (no_reset=%s)", bin_path, port.strip(), no_reset)
+            log.info("Flashing %s merged firmware %s onto %s (no_reset=%s)", chosen_var, bin_path, port.strip(), no_reset)
             res = flash_merged_firmware_usb(port.strip(), bin_path, no_reset=bool(no_reset))
             return res
         except Exception as exc:
@@ -1588,18 +1725,22 @@ class SproutApi:
             self.transport.start_mdns()
             self._ota_pause.clear()
 
-    def _resolve_ota_bin(self) -> tuple[Path | None, str, str, str | None]:
+    def _resolve_ota_bin(self, variant: str = "standard") -> tuple[Path | None, str, str, str | None]:
+        chosen_var = _normalize_fw_variant(variant)
+        is_sensors = (chosen_var == "sensors")
+        url_key = "fw_sensors_ota_url" if is_sensors else "fw_ota_url"
+        dl_name = "sprout-firmware-sensors.bin" if is_sensors else "sprout-firmware.bin"
         info = self._release_info
         latest_ver = str(info.get("latest_version") or "")
-        fw_ota_url = str(info.get("fw_ota_url") or "")
-        local_bin = _find_local_ota_bin()
+        fw_ota_url = str(info.get(url_key) or "")
+        local_bin = _find_local_ota_bin(chosen_var)
         bin_path: Path | None = None
         source_desc = ""
         target_ver = APP_VERSION
 
         if fw_ota_url and parse_version(latest_ver) > parse_version(APP_VERSION):
             try:
-                tmp_bin = Path(tempfile.gettempdir()) / "SproutUpdater" / "sprout-firmware.bin"
+                tmp_bin = Path(tempfile.gettempdir()) / "SproutUpdater" / dl_name
                 bin_path = download_file(fw_ota_url, tmp_bin, timeout=60.0)
                 source_desc = fw_ota_url
                 target_ver = latest_ver
@@ -1614,18 +1755,18 @@ class SproutApi:
                 info = check_latest_release()
                 if info.get("ok"):
                     self._release_info = info
-                fw_ota_url = str(info.get("fw_ota_url") or "")
+                fw_ota_url = str(info.get(url_key) or "")
                 latest_ver = str(info.get("latest_version") or APP_VERSION)
             if fw_ota_url:
                 try:
-                    tmp_bin = Path(tempfile.gettempdir()) / "SproutUpdater" / "sprout-firmware.bin"
+                    tmp_bin = Path(tempfile.gettempdir()) / "SproutUpdater" / dl_name
                     bin_path = download_file(fw_ota_url, tmp_bin, timeout=60.0)
                     source_desc = fw_ota_url
                     target_ver = latest_ver
                 except Exception as exc:
                     return (None, "", target_ver, f"Could not download firmware from GitHub: {exc}")
         if bin_path is None or not bin_path.exists():
-            return (None, "", target_ver, "No firmware .bin found locally or in GitHub Releases.")
+            return (None, "", target_ver, f"No {chosen_var} firmware .bin found locally or in GitHub Releases.")
         return (bin_path, source_desc, target_ver, None)
 
     def ota_update_legacy(self, host: str) -> dict[str, Any]:
@@ -1667,11 +1808,12 @@ class SproutApi:
         except Exception as exc:
             return {"ok": False, "error": f"Legacy OTA failed ({clean_host}): {exc}"}
 
-    def ota_update_firmware(self) -> dict[str, Any]:
+    def ota_update_firmware(self, variant: str = "") -> dict[str, Any]:
         """One-click wireless OTA firmware update to the paired cube."""
         if not self.transport.is_paired:
             return {"ok": False, "error": "Pair a cube first (or click Update on a legacy cube in discovery)."}
-        bin_path, source_desc, target_ver, err = self._resolve_ota_bin()
+        chosen_var = _normalize_fw_variant(variant or self._settings.get("firmware_variant"))
+        bin_path, source_desc, target_ver, err = self._resolve_ota_bin(chosen_var)
         if err or bin_path is None:
             return {"ok": False, "error": err or "No firmware .bin found locally or in GitHub Releases."}
 
@@ -1722,9 +1864,12 @@ class SproutApi:
                                 headers={"Connection": "close"},
                                 timeout=2.0,
                             )
-                            if chk.status_code == 200 and str(chk.json().get("fw") or "") == str(target_ver):
-                                already_updated = True
-                                break
+                            if chk.status_code == 200:
+                                cjson = chk.json()
+                                cvar = "sensors" if cjson.get("sensors_build") else str(cjson.get("fw_variant") or "standard")
+                                if str(cjson.get("fw") or "") == str(target_ver) and cvar == chosen_var:
+                                    already_updated = True
+                                    break
                         except Exception:
                             pass
                         time.sleep(1.5)
@@ -1751,8 +1896,9 @@ class SproutApi:
             self.transport.poll_events_and_status()
             state = self.get_state()
             state["ok"] = True
-            state["ota_message"] = f"Updated Sprout wirelessly to v{target_ver} at {host}!"
-            log.info("Wireless OTA complete: target=v%s host=%s", target_ver, host)
+            v_lbl = "Sensors Mod" if chosen_var == "sensors" else "Standard"
+            state["ota_message"] = f"Updated Sprout wirelessly to v{target_ver} ({v_lbl}) at {host}!"
+            log.info("Wireless OTA complete: target=v%s (%s) host=%s", target_ver, chosen_var, host)
             return state
         except Exception as exc:
             log.warning("OTA failed (%s): %s", host, exc)

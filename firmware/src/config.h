@@ -13,7 +13,24 @@
 #define TOUCH_PIN 32
 #endif
 
-#define FW_VERSION "1.3.2"
+#ifndef SPROUT_ENABLE_SENSORS
+#define SPROUT_ENABLE_SENSORS 0
+#endif
+
+// Optional Maker Hardware Mods (compiled in only when SPROUT_ENABLE_SENSORS=1)
+#ifndef BUZZER_PIN
+#define BUZZER_PIN 25      // XH-32S Pin 10 (5th from bottom-left): Active/Passive Buzzer +
+#endif
+
+#ifndef IMU_SDA_PIN
+#define IMU_SDA_PIN 27     // XH-32S Pin 12 (3rd from bottom-left): MPU-6050 I2C SDA
+#endif
+
+#ifndef IMU_SCL_PIN
+#define IMU_SCL_PIN 22     // XH-32S Pin 36 (3rd from top-right):   MPU-6050 I2C SCL
+#endif
+
+#define FW_VERSION "1.4.0"
 #define DEVICE_HOSTNAME "sprout"
 #define SCREEN_W 240
 #define SCREEN_H 240
@@ -23,6 +40,9 @@
 #define BL_PWM_CHANNEL 0
 #define BL_PWM_FREQ 5000
 #define BL_PWM_RES 8
+
+// Passive piezo LEDC channel (Timer 2, isolated from TFT_BL Channel 0 / Timer 0)
+#define BUZZER_PWM_CHANNEL 4
 
 enum class ScreenMode : uint8_t {
     Pet = 0,
@@ -43,7 +63,8 @@ enum class CharacterId : uint8_t {
     Sprout = 0,
     Bunny = 1,
     Raccoon = 2,
-    Shepherd = 3
+    Dog = 3,
+    Kitty = 4
 };
 
 enum class WeatherKind : uint8_t {
@@ -122,6 +143,18 @@ enum class WifiTxPower : uint8_t {
     LowNoise = 2
 };
 
+enum class BuzzerMode : uint8_t {
+    Off = 0,
+    Active = 1,
+    Passive = 2
+};
+
+enum class BuzzerStyle : uint8_t {
+    Gentle = 0,
+    Cozy = 1,
+    Cheerful = 2
+};
+
 struct PeerInfo {
     char id[13] = "";
     char name[20] = "";
@@ -168,6 +201,31 @@ struct SproutConfig {
     bool visitsEnabled = true;     // Allow cube-to-cube visits & social messages
     bool autoVisits = true;        // Occasionally auto-visit calm neighbors
     WifiTxPower wifiTxPower = WifiTxPower::Max;
+
+    // Optional Buzzer & MPU-6050 IMU settings
+    BuzzerMode buzzerMode = BuzzerMode::Passive; // Tone glide synth engine (Off or On/Tone)
+    BuzzerStyle buzzerStyle = BuzzerStyle::Cozy; // Whisper (Gentle) / Cozy / Bright (Cheerful)
+    bool buzzerQuiet = true;       // Auto-mute during sleep, On Air calls, and fullscreen games
+    bool buzzerMuted = false;      // Quick 1-click silence override
+    bool buzzerHourly = false;     // Optional gentle top-of-the-hour retro watch pip
+    bool imuEnabled = true;
+    bool imuShakeReact = true;
+    bool imuFlipSleep = true;
+    bool imuAutoRotate = false;
+    bool imuInvertTilt = false;
+    bool imuRollToy = true;        // Rolling berry/carrot/cookie/ball when tilted > ~22 deg
+    bool imuKnockReact = true;     // Curious perk-up on gentle desk knock / side tap
+    bool imuCalibrated = false;
+    float imuRefX = 0.0f;
+    float imuRefY = -1.0f;
+    float imuRefZ = 0.0f;
+    float imuRightX = 1.0f;
+    float imuRightY = 0.0f;
+    float imuRightZ = 0.0f;
+    float imuFwdX = 0.0f;
+    float imuFwdY = 0.0f;
+    float imuFwdZ = 1.0f;
+    bool imuHasFullBasis = false;
 };
 
 struct SproutRuntime {
@@ -284,6 +342,43 @@ struct SproutRuntime {
     static constexpr int MAX_PEERS = 6;
     PeerInfo peers[MAX_PEERS];
     uint8_t peerCount = 0;
+
+    // Optional MPU-6050 IMU runtime state (auto-detected at boot)
+    bool imuPresent = false;
+    uint8_t imuAddr = 0;
+    uint8_t imuWhoAmI = 0;
+    float imuTiltX = 0.0f;
+    float imuTiltY = 0.0f;
+    float imuUprightDot = 1.0f;
+    float imuTempC = 0.0f;
+    uint32_t imuShakes = 0;
+    uint32_t imuKnocks = 0;
+    bool imuFlipSleeping = false;
+    unsigned long dizzyStartMs = 0;
+    unsigned long dizzyDurMs = 0;
+    unsigned long snowglobeStartMs = 0;
+    unsigned long snowglobeDurMs = 0;
+    unsigned long tumbleStartMs = 0;
+    unsigned long tumbleDurMs = 0;
+    int8_t tumbleDir = 1;
+    unsigned long curiousStartMs = 0;
+    unsigned long curiousDurMs = 0;
+
+    // Rolling Meadow Toy runtime state (auto-appears when tilted > ~22 deg)
+    bool toyActive = false;
+    float toyX = 120.0f;
+    float toyVx = 0.0f;
+    float toyBuddyX = 78.0f;
+    unsigned long toyLastTiltMs = 0;
+    unsigned long toyLastCatchMs = 0;
+
+    // Guided 3-step IMU calibration overlay state
+    // 0=idle, 1=flat, 2=tilt_left, 3=tilt_forward, 4=done_preview
+    uint8_t imuCalStep = 0;
+    uint8_t imuCalPct = 0;
+    bool imuCalSteady = false;
+    unsigned long imuCalStartMs = 0;
+    int32_t lastHourlyChimeKey = -1;
 };
 
 inline bool isSpanActive(unsigned long now, unsigned long startMs, unsigned long durMs) {
@@ -315,7 +410,8 @@ inline CharacterId characterFromName(const char* s) {
     if (!s) return CharacterId::Sprout;
     if (strcasecmp(s, "bunny") == 0 || strcasecmp(s, "rabbit") == 0) return CharacterId::Bunny;
     if (strcasecmp(s, "raccoon") == 0) return CharacterId::Raccoon;
-    if (strcasecmp(s, "shepherd") == 0 || strcasecmp(s, "dog") == 0 || strcasecmp(s, "pup") == 0 || strcasecmp(s, "gsd") == 0) return CharacterId::Shepherd;
+    if (strcasecmp(s, "dog") == 0 || strcasecmp(s, "shepherd") == 0 || strcasecmp(s, "pup") == 0 || strcasecmp(s, "gsd") == 0) return CharacterId::Dog;
+    if (strcasecmp(s, "kitty") == 0 || strcasecmp(s, "cat") == 0 || strcasecmp(s, "kitten") == 0) return CharacterId::Kitty;
     return CharacterId::Sprout;
 }
 
@@ -323,7 +419,8 @@ inline const char* characterToName(CharacterId c) {
     switch (c) {
         case CharacterId::Bunny: return "bunny";
         case CharacterId::Raccoon: return "raccoon";
-        case CharacterId::Shepherd: return "shepherd";
+        case CharacterId::Dog: return "dog";
+        case CharacterId::Kitty: return "kitty";
         default: return "sprout";
     }
 }
@@ -539,5 +636,30 @@ inline const char* wifiTxPowerToName(WifiTxPower p) {
         case WifiTxPower::Balanced: return "balanced";
         case WifiTxPower::LowNoise: return "low_noise";
         default: return "max";
+    }
+}
+
+inline BuzzerMode buzzerModeFromName(const char* s) {
+    if (!s) return BuzzerMode::Passive;
+    if (strcasecmp(s, "off") == 0 || strcasecmp(s, "none") == 0 || strcasecmp(s, "mute") == 0) return BuzzerMode::Off;
+    return BuzzerMode::Passive;
+}
+
+inline const char* buzzerModeToName(BuzzerMode m) {
+    return (m == BuzzerMode::Off) ? "off" : "tone";
+}
+
+inline BuzzerStyle buzzerStyleFromName(const char* s) {
+    if (!s) return BuzzerStyle::Cozy;
+    if (strcasecmp(s, "gentle") == 0 || strcasecmp(s, "whisper") == 0 || strcasecmp(s, "soft") == 0 || strcasecmp(s, "low") == 0) return BuzzerStyle::Gentle;
+    if (strcasecmp(s, "cheerful") == 0 || strcasecmp(s, "bright") == 0 || strcasecmp(s, "lively") == 0 || strcasecmp(s, "high") == 0) return BuzzerStyle::Cheerful;
+    return BuzzerStyle::Cozy;
+}
+
+inline const char* buzzerStyleToName(BuzzerStyle s) {
+    switch (s) {
+        case BuzzerStyle::Gentle: return "gentle";
+        case BuzzerStyle::Cheerful: return "cheerful";
+        default: return "cozy";
     }
 }

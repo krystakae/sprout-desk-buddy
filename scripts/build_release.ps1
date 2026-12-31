@@ -7,7 +7,8 @@ param(
 $ErrorActionPreference = "Stop"
 $projDir = Split-Path -Parent $PSScriptRoot
 $vpy = Join-Path $projDir ".venv\Scripts\python.exe"
-$pio = Join-Path $projDir ".venv\Scripts\pio.exe"
+$globalPio = Join-Path $env:USERPROFILE ".platformio\penv\Scripts\pio.exe"
+$pio = if (Test-Path $globalPio) { $globalPio } else { Join-Path $projDir ".venv\Scripts\pio.exe" }
 $pyi = Join-Path $projDir ".venv\Scripts\pyinstaller.exe"
 $distDir = Join-Path $projDir "dist"
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
@@ -21,15 +22,13 @@ if ($updaterTxt -match 'APP_VERSION\s*=\s*"([^"]+)"') {
 }
 Write-Output "=== Sprout Desk Buddy Release Build v$appVersion ==="
 
-# 1. Build ESP32 Firmware + Merged First-Time Flash Image
+# 1. Build Both ESP32 Firmware Options (Standard Stock + Beeper/MPU-6050 Sensors Mod)
 if (-not $SkipFirmware) {
-    Write-Output "=== Building Sprout ESP32 Firmware ==="
-    & $pio run -d (Join-Path $projDir "firmware") -e nmtv154
+    Write-Output "=== Building Sprout ESP32 Firmware (Standard + Sensors Mod) ==="
+    & $pio run -d (Join-Path $projDir "firmware") -e nmtv154 -e nmtv154_sensors
     if ($LASTEXITCODE -ne 0) { throw "PlatformIO build failed" }
 }
 
-$buildDir = Join-Path $projDir "firmware\.pio\build\nmtv154"
-$fwBin = Join-Path $buildDir "firmware.bin"
 $bootApp0 = Get-ChildItem (Join-Path $env:USERPROFILE ".platformio\packages") -Directory -Filter "framework-arduinoespressif32*" -ErrorAction SilentlyContinue |
     ForEach-Object { Join-Path $_.FullName "tools\partitions\boot_app0.bin" } |
     Where-Object { Test-Path $_ } |
@@ -44,22 +43,31 @@ $esptoolCandidates = @(
 )
 $esptoolExe = $esptoolCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 
-Copy-Item $fwBin (Join-Path $distDir "sprout-firmware.bin") -Force
-Write-Output "=== Creating Single-File Merged ESP32 Image (0x0) ==="
-$mergeArgs = @(
-    "--chip", "esp32", "merge-bin", "-o", (Join-Path $distDir "sprout-firmware-merged.bin"),
-    "--flash-mode", "dio", "--flash-freq", "40m", "--flash-size", "4MB",
-    "0x1000", (Join-Path $buildDir "bootloader.bin"),
-    "0x8000", (Join-Path $buildDir "partitions.bin"),
-    "0xe000", $bootApp0,
-    "0x10000", $fwBin
+$fwTargets = @(
+    @{ Env = "nmtv154";         OtaOut = "sprout-firmware.bin";         MergedOut = "sprout-firmware-merged.bin" },
+    @{ Env = "nmtv154_sensors"; OtaOut = "sprout-firmware-sensors.bin"; MergedOut = "sprout-firmware-sensors-merged.bin" }
 )
-if ($esptoolExe) {
-    & $esptoolExe @mergeArgs
-} else {
-    & $vpy -m esptool @mergeArgs
+
+foreach ($t in $fwTargets) {
+    $bDir = Join-Path $projDir ("firmware\.pio\build\" + $t.Env)
+    $fBin = Join-Path $bDir "firmware.bin"
+    Copy-Item $fBin (Join-Path $distDir $t.OtaOut) -Force
+    Write-Output "=== Creating Single-File Merged ESP32 Image (0x0): $($t.MergedOut) ==="
+    $mergeArgs = @(
+        "--chip", "esp32", "merge-bin", "-o", (Join-Path $distDir $t.MergedOut),
+        "--flash-mode", "dio", "--flash-freq", "40m", "--flash-size", "4MB",
+        "0x1000", (Join-Path $bDir "bootloader.bin"),
+        "0x8000", (Join-Path $bDir "partitions.bin"),
+        "0xe000", $bootApp0,
+        "0x10000", $fBin
+    )
+    if ($esptoolExe) {
+        & $esptoolExe @mergeArgs
+    } else {
+        & $vpy -m esptool @mergeArgs
+    }
+    if ($LASTEXITCODE -ne 0) { throw "esptool merge-bin failed for $($t.Env)" }
 }
-if ($LASTEXITCODE -ne 0) { throw "esptool merge-bin failed" }
 
 # 2. Build PyInstaller --onedir Windows App Bundle
 Write-Output "=== Building Windows App Bundle (PyInstaller --onedir) ==="
@@ -84,6 +92,8 @@ if (Test-Path $legacyExe) {
     --add-data "$(Join-Path $projDir 'app\sprout.ico');." `
     --add-data "$(Join-Path $distDir 'sprout-firmware.bin');." `
     --add-data "$(Join-Path $distDir 'sprout-firmware-merged.bin');." `
+    --add-data "$(Join-Path $distDir 'sprout-firmware-sensors.bin');." `
+    --add-data "$(Join-Path $distDir 'sprout-firmware-sensors-merged.bin');." `
     --hidden-import "winrt.windows.media.control" `
     --hidden-import "winrt.windows.foundation" `
     --hidden-import "pystray._win32" `
@@ -96,6 +106,8 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
 # Also place firmware images & icon directly next to Sprout.exe inside dist\Sprout\
 Copy-Item (Join-Path $distDir "sprout-firmware.bin") (Join-Path $bundleDir "sprout-firmware.bin") -Force
 Copy-Item (Join-Path $distDir "sprout-firmware-merged.bin") (Join-Path $bundleDir "sprout-firmware-merged.bin") -Force
+Copy-Item (Join-Path $distDir "sprout-firmware-sensors.bin") (Join-Path $bundleDir "sprout-firmware-sensors.bin") -Force
+Copy-Item (Join-Path $distDir "sprout-firmware-sensors-merged.bin") (Join-Path $bundleDir "sprout-firmware-sensors-merged.bin") -Force
 Copy-Item (Join-Path $projDir "app\sprout.ico") (Join-Path $bundleDir "sprout.ico") -Force
 
 # 3. Compile NSIS Installer (dist\SproutSetup.exe)

@@ -7,6 +7,10 @@
 #include "config.h"
 #include "themes.h"
 #include "touch.h"
+#if SPROUT_ENABLE_SENSORS
+#include "buzzer.h"
+#include "imu.h"
+#endif
 #include "renderer.h"
 #include "net_weather.h"
 
@@ -15,8 +19,44 @@ Preferences prefs;
 SproutConfig cfg;
 SproutRuntime rt;
 TouchButton touchBtn;
+#if SPROUT_ENABLE_SENSORS
+SproutBuzzer buzzer;
+SproutImu imu;
+AlertKind lastChirpAlert = AlertKind::None;
+#endif
 SproutRenderer renderer(&tft);
 SproutNet net;
+
+enum class SoundCue : uint8_t {
+    Boot, Pat, Tick, Treat, Bubble, Visit, TimerStart, TimerDone, Dizzy, Sleep, Wake, Alert,
+    Knock, Tumble, ToyCatch, Sing, Hourly
+};
+
+inline void playSoundCue(SoundCue cue) {
+#if SPROUT_ENABLE_SENSORS
+    switch (cue) {
+        case SoundCue::Boot:       buzzer.play(SoundId::Boot, cfg, rt); break;
+        case SoundCue::Pat:        buzzer.play(SoundId::Pat, cfg, rt); break;
+        case SoundCue::Tick:       buzzer.play(SoundId::Tick, cfg, rt); break;
+        case SoundCue::Treat:      buzzer.play(SoundId::Treat, cfg, rt); break;
+        case SoundCue::Bubble:     buzzer.play(SoundId::Bubble, cfg, rt); break;
+        case SoundCue::Visit:      buzzer.play(SoundId::Visit, cfg, rt); break;
+        case SoundCue::TimerStart: buzzer.play(SoundId::TimerStart, cfg, rt); break;
+        case SoundCue::TimerDone:  buzzer.play(SoundId::TimerDone, cfg, rt); break;
+        case SoundCue::Dizzy:      buzzer.play(SoundId::Dizzy, cfg, rt); break;
+        case SoundCue::Sleep:      buzzer.play(SoundId::Sleep, cfg, rt); break;
+        case SoundCue::Wake:       buzzer.play(SoundId::Wake, cfg, rt); break;
+        case SoundCue::Alert:      buzzer.play(SoundId::Alert, cfg, rt); break;
+        case SoundCue::Knock:      buzzer.play(SoundId::Knock, cfg, rt); break;
+        case SoundCue::Tumble:     buzzer.play(SoundId::Tumble, cfg, rt); break;
+        case SoundCue::ToyCatch:   buzzer.play(SoundId::ToyCatch, cfg, rt); break;
+        case SoundCue::Sing:       buzzer.play(SoundId::Sing, cfg, rt); break;
+        case SoundCue::Hourly:     buzzer.play(SoundId::Hourly, cfg, rt); break;
+    }
+#else
+    (void)cue;
+#endif
+}
 
 String serialLineBuf;
 bool serialOverflow = false;
@@ -89,7 +129,7 @@ void showBubble(const char* msg, BubbleKind kind, unsigned long durMs) {
 
 // --- Backlight control (active LOW on NM-TV-1.54) ---
 void applyBacklight() {
-    uint8_t pct = (rt.sleeping && !rt.pairingActive) ? cfg.nightDim : cfg.brightness;
+    uint8_t pct = (rt.sleeping && !rt.pairingActive && rt.imuCalStep == 0) ? cfg.nightDim : cfg.brightness;
     pct = constrain(pct, 5, 100);
     // Active LOW: 255 = off, 0 = full bright
     uint8_t duty = (uint8_t)(255 - ((pct * 255) / 100));
@@ -109,7 +149,7 @@ void loadConfig() {
     cfg.mode = (ScreenMode)prefs.getUChar("mode", 0);
     cfg.theme = (ThemeId)prefs.getUChar("theme", 0);
     uint8_t charVal = prefs.getUChar("char", 0);
-    cfg.character = (charVal < 4) ? (CharacterId)charVal : CharacterId::Sprout;
+    cfg.character = (charVal < 5) ? (CharacterId)charVal : CharacterId::Sprout;
     cfg.brightness = prefs.getUChar("bright", 80);
     cfg.nightDim = prefs.getUChar("ndim", 22);
     cfg.rotation = prefs.getUChar("rot", 0) % 4;
@@ -148,6 +188,59 @@ void loadConfig() {
     cfg.autoVisits = prefs.getBool("aven", true);
     uint8_t wtx = prefs.getUChar("wtx", 0);
     cfg.wifiTxPower = (wtx < 3) ? (WifiTxPower)wtx : WifiTxPower::Max;
+    uint8_t bzm = prefs.getUChar("bzmod", (uint8_t)BuzzerMode::Passive);
+    cfg.buzzerMode = (bzm == (uint8_t)BuzzerMode::Off) ? BuzzerMode::Off : BuzzerMode::Passive;
+    uint8_t bzs = prefs.getUChar("bzsty", (uint8_t)BuzzerStyle::Cozy);
+    cfg.buzzerStyle = (bzs < 3) ? (BuzzerStyle)bzs : BuzzerStyle::Cozy;
+    cfg.buzzerQuiet = prefs.getBool("bzq", true);
+    cfg.buzzerMuted = prefs.getBool("bzmut", false);
+    cfg.buzzerHourly = prefs.getBool("bzhr", false);
+    cfg.imuEnabled = prefs.getBool("imuen", true);
+    cfg.imuShakeReact = prefs.getBool("imushk", true);
+    cfg.imuFlipSleep = prefs.getBool("imuflp", true);
+    cfg.imuAutoRotate = prefs.getBool("imurot", false);
+    cfg.imuInvertTilt = prefs.getBool("imuinv", false);
+    cfg.imuRollToy = prefs.getBool("imutoy", true);
+    cfg.imuKnockReact = prefs.getBool("imuknk", true);
+    cfg.imuCalibrated = prefs.getBool("imucal", false);
+    cfg.imuRefX = prefs.getFloat("imux", 0.0f);
+    cfg.imuRefY = prefs.getFloat("imuy", -1.0f);
+    cfg.imuRefZ = prefs.getFloat("imuz", 0.0f);
+    cfg.imuRightX = prefs.getFloat("imrx", 1.0f);
+    cfg.imuRightY = prefs.getFloat("imry", 0.0f);
+    cfg.imuRightZ = prefs.getFloat("imrz", 0.0f);
+    cfg.imuFwdX = prefs.getFloat("imfx", 0.0f);
+    cfg.imuFwdY = prefs.getFloat("imfy", 0.0f);
+    cfg.imuFwdZ = prefs.getFloat("imfz", 1.0f);
+    cfg.imuHasFullBasis = prefs.getBool("imufb", false);
+    prefs.end();
+}
+
+void saveSensorPrefs() {
+    prefs.begin("sprout", false);
+    prefs.putUChar("bzmod", (uint8_t)cfg.buzzerMode);
+    prefs.putUChar("bzsty", (uint8_t)cfg.buzzerStyle);
+    prefs.putBool("bzq", cfg.buzzerQuiet);
+    prefs.putBool("bzmut", cfg.buzzerMuted);
+    prefs.putBool("bzhr", cfg.buzzerHourly);
+    prefs.putBool("imuen", cfg.imuEnabled);
+    prefs.putBool("imushk", cfg.imuShakeReact);
+    prefs.putBool("imuflp", cfg.imuFlipSleep);
+    prefs.putBool("imurot", cfg.imuAutoRotate);
+    prefs.putBool("imuinv", cfg.imuInvertTilt);
+    prefs.putBool("imutoy", cfg.imuRollToy);
+    prefs.putBool("imuknk", cfg.imuKnockReact);
+    prefs.putBool("imucal", cfg.imuCalibrated);
+    prefs.putFloat("imux", cfg.imuRefX);
+    prefs.putFloat("imuy", cfg.imuRefY);
+    prefs.putFloat("imuz", cfg.imuRefZ);
+    prefs.putFloat("imrx", cfg.imuRightX);
+    prefs.putFloat("imry", cfg.imuRightY);
+    prefs.putFloat("imrz", cfg.imuRightZ);
+    prefs.putFloat("imfx", cfg.imuFwdX);
+    prefs.putFloat("imfy", cfg.imuFwdY);
+    prefs.putFloat("imfz", cfg.imuFwdZ);
+    prefs.putBool("imufb", cfg.imuHasFullBasis);
     prefs.end();
 }
 
@@ -184,6 +277,29 @@ void saveConfig() {
     prefs.putBool("ven", cfg.visitsEnabled);
     prefs.putBool("aven", cfg.autoVisits);
     prefs.putUChar("wtx", (uint8_t)cfg.wifiTxPower);
+    prefs.putUChar("bzmod", (uint8_t)cfg.buzzerMode);
+    prefs.putUChar("bzsty", (uint8_t)cfg.buzzerStyle);
+    prefs.putBool("bzq", cfg.buzzerQuiet);
+    prefs.putBool("bzmut", cfg.buzzerMuted);
+    prefs.putBool("bzhr", cfg.buzzerHourly);
+    prefs.putBool("imuen", cfg.imuEnabled);
+    prefs.putBool("imushk", cfg.imuShakeReact);
+    prefs.putBool("imuflp", cfg.imuFlipSleep);
+    prefs.putBool("imurot", cfg.imuAutoRotate);
+    prefs.putBool("imuinv", cfg.imuInvertTilt);
+    prefs.putBool("imutoy", cfg.imuRollToy);
+    prefs.putBool("imuknk", cfg.imuKnockReact);
+    prefs.putBool("imucal", cfg.imuCalibrated);
+    prefs.putFloat("imux", cfg.imuRefX);
+    prefs.putFloat("imuy", cfg.imuRefY);
+    prefs.putFloat("imuz", cfg.imuRefZ);
+    prefs.putFloat("imrx", cfg.imuRightX);
+    prefs.putFloat("imry", cfg.imuRightY);
+    prefs.putFloat("imrz", cfg.imuRightZ);
+    prefs.putFloat("imfx", cfg.imuFwdX);
+    prefs.putFloat("imfy", cfg.imuFwdY);
+    prefs.putFloat("imfz", cfg.imuFwdZ);
+    prefs.putBool("imufb", cfg.imuHasFullBasis);
     prefs.end();
 }
 
@@ -199,6 +315,29 @@ void saveVisitPrefs() {
     prefs.putBool("ven", cfg.visitsEnabled);
     prefs.putBool("aven", cfg.autoVisits);
     prefs.putUChar("wtx", (uint8_t)cfg.wifiTxPower);
+    prefs.putUChar("bzmod", (uint8_t)cfg.buzzerMode);
+    prefs.putUChar("bzsty", (uint8_t)cfg.buzzerStyle);
+    prefs.putBool("bzq", cfg.buzzerQuiet);
+    prefs.putBool("bzmut", cfg.buzzerMuted);
+    prefs.putBool("bzhr", cfg.buzzerHourly);
+    prefs.putBool("imuen", cfg.imuEnabled);
+    prefs.putBool("imushk", cfg.imuShakeReact);
+    prefs.putBool("imuflp", cfg.imuFlipSleep);
+    prefs.putBool("imurot", cfg.imuAutoRotate);
+    prefs.putBool("imuinv", cfg.imuInvertTilt);
+    prefs.putBool("imutoy", cfg.imuRollToy);
+    prefs.putBool("imuknk", cfg.imuKnockReact);
+    prefs.putBool("imucal", cfg.imuCalibrated);
+    prefs.putFloat("imux", cfg.imuRefX);
+    prefs.putFloat("imuy", cfg.imuRefY);
+    prefs.putFloat("imuz", cfg.imuRefZ);
+    prefs.putFloat("imrx", cfg.imuRightX);
+    prefs.putFloat("imry", cfg.imuRightY);
+    prefs.putFloat("imrz", cfg.imuRightZ);
+    prefs.putFloat("imfx", cfg.imuFwdX);
+    prefs.putFloat("imfy", cfg.imuFwdY);
+    prefs.putFloat("imfz", cfg.imuFwdZ);
+    prefs.putBool("imufb", cfg.imuHasFullBasis);
     prefs.end();
 }
 
@@ -223,6 +362,7 @@ bool isCubeBusyForVisit() {
            rt.onAir ||
            (rt.alertKind != AlertKind::None) ||
            rt.pairingActive ||
+           (rt.imuCalStep > 0) ||
            rt.gameQuiet ||
            (rt.visitState != VisitState::Home);
 }
@@ -255,6 +395,8 @@ String buildPublicInfoJson() {
     doc["mac"] = rt.macStr;
     doc["name"] = cfg.name;
     doc["fw"] = FW_VERSION;
+    doc["fw_variant"] = SPROUT_ENABLE_SENSORS ? "sensors" : "standard";
+    doc["sensors_build"] = (bool)SPROUT_ENABLE_SENSORS;
     doc["hostname"] = String(rt.hostname) + ".local";
     doc["ip"] = rt.ipStr;
     doc["theme"] = themeToName(cfg.theme);
@@ -278,6 +420,8 @@ String buildStatusJson() {
     doc["mac"] = rt.macStr;
     doc["name"] = cfg.name;
     doc["fw"] = FW_VERSION;
+    doc["fw_variant"] = SPROUT_ENABLE_SENSORS ? "sensors" : "standard";
+    doc["sensors_build"] = (bool)SPROUT_ENABLE_SENSORS;
     doc["paired"] = isPaired();
     doc["paired_host"] = cfg.pairedHost;
     doc["pairing_active"] = rt.pairingActive;
@@ -383,6 +527,38 @@ String buildStatusJson() {
     doc["media_artist"] = rt.mediaArtist;
     doc["on_air"] = rt.onAir;
     doc["on_air_app"] = rt.onAirApp;
+    doc["buzzer_mode"] = buzzerModeToName(cfg.buzzerMode);
+    doc["buzzer_style"] = buzzerStyleToName(cfg.buzzerStyle);
+    doc["buzzer_quiet"] = cfg.buzzerQuiet;
+    doc["buzzer_muted"] = cfg.buzzerMuted;
+    doc["buzzer_hourly"] = cfg.buzzerHourly;
+    doc["imu_present"] = rt.imuPresent;
+    doc["imu_addr"] = rt.imuAddr;
+    doc["imu_who"] = rt.imuWhoAmI;
+    doc["imu_enabled"] = cfg.imuEnabled;
+    doc["imu_shake_react"] = cfg.imuShakeReact;
+    doc["imu_flip_sleep"] = cfg.imuFlipSleep;
+    doc["imu_auto_rotate"] = cfg.imuAutoRotate;
+    doc["imu_invert_tilt"] = cfg.imuInvertTilt;
+    doc["imu_roll_toy"] = cfg.imuRollToy;
+    doc["imu_knock_react"] = cfg.imuKnockReact;
+    doc["imu_calibrated"] = cfg.imuCalibrated;
+    doc["imu_full_basis"] = cfg.imuHasFullBasis;
+    doc["imu_tilt_x"] = (int)roundf(rt.imuTiltX * 100.0f);
+    doc["imu_tilt_y"] = (int)roundf(rt.imuTiltY * 100.0f);
+    doc["imu_upright"] = (int)roundf(rt.imuUprightDot * 100.0f);
+    doc["imu_shakes"] = rt.imuShakes;
+    doc["imu_knocks"] = rt.imuKnocks;
+    doc["dizzy"] = isSpanActive(now, rt.dizzyStartMs, rt.dizzyDurMs);
+    doc["snowglobe"] = isSpanActive(now, rt.snowglobeStartMs, rt.snowglobeDurMs);
+    doc["tumbling"] = isSpanActive(now, rt.tumbleStartMs, rt.tumbleDurMs);
+    doc["tumble_dir"] = rt.tumbleDir;
+    doc["curious"] = isSpanActive(now, rt.curiousStartMs, rt.curiousDurMs);
+    doc["toy_active"] = rt.toyActive;
+    doc["toy_x"] = (int)roundf(rt.toyX);
+    doc["imu_cal_step"] = rt.imuCalStep;
+    doc["imu_cal_pct"] = rt.imuCalPct;
+    doc["imu_cal_steady"] = rt.imuCalSteady;
     doc["event_seq"] = rt.eventSeq;
     doc["last_event"] = rt.lastEvent;
     doc["frame_us"] = rt.lastFrameUs;
@@ -585,7 +761,10 @@ void triggerPetReaction(bool fromTouch) {
     }
 
     if (fromTouch) {
+        playSoundCue(SoundCue::Pat);
         recordEvent("touch_tap");
+    } else {
+        playSoundCue(SoundCue::Pat);
     }
 }
 
@@ -632,6 +811,15 @@ void updateSleepSchedule() {
     unsigned long now = millis();
     if (now - lastScheduleCheckMs < 5000UL) return;
     lastScheduleCheckMs = now;
+
+    // Optional gentle top-of-the-hour retro watch pip
+    if (rt.timeValid && cfg.buzzerHourly && rt.minute == 0) {
+        int32_t hourKey = (int32_t)rt.year * 100000 + (int32_t)rt.month * 1000 + (int32_t)rt.day * 32 + rt.hour;
+        if (hourKey != rt.lastHourlyChimeKey) {
+            rt.lastHourlyChimeKey = hourKey;
+            playSoundCue(SoundCue::Hourly);
+        }
+    }
 
     if (!cfg.autoSleep || !rt.timeValid) return;
 
@@ -844,6 +1032,7 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
         char msg[64];
         snprintf(msg, sizeof(msg), "%s stopped by!", rt.peerName);
         showBubble(msg, BubbleKind::Love, 5000UL);
+        playSoundCue(SoundCue::Visit);
         net.updateMdnsTxt();
         recordEvent("visit_arrived");
 
@@ -953,7 +1142,7 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
             uint8_t treatCount = 5;
             rt.treatKind = (uint8_t)(((cfg.treats - 1) % treatCount) + 1);
             rt.treatStartMs = now;
-            rt.treatDurMs = (rt.treatKind == 5) ? ((cfg.character == CharacterId::Shepherd) ? 9500UL : 9000UL) : 8500UL;
+            rt.treatDurMs = (rt.treatKind == 5) ? ((cfg.character == CharacterId::Dog || cfg.character == CharacterId::Kitty) ? 9500UL : 9000UL) : 8500UL;
             rt.happyStartMs = now;
             rt.happyDurMs = 4500UL;
             renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
@@ -961,7 +1150,8 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
             char msg[80];
             if (cfg.character == CharacterId::Bunny) snprintf(msg, sizeof(msg), "%s sent a carrot!", fromName);
             else if (cfg.character == CharacterId::Raccoon) snprintf(msg, sizeof(msg), "%s sent a cookie!", fromName);
-            else if (cfg.character == CharacterId::Shepherd) snprintf(msg, sizeof(msg), "%s sent a bone!", fromName);
+            else if (cfg.character == CharacterId::Dog) snprintf(msg, sizeof(msg), "%s sent a bone!", fromName);
+            else if (cfg.character == CharacterId::Kitty) snprintf(msg, sizeof(msg), "%s sent a fish treat!", fromName);
             else snprintf(msg, sizeof(msg), "%s sent a berry!", fromName);
             showBubble(msg, BubbleKind::Love, 5000UL);
         } else if (strcasecmp(kind, "hug") == 0) {
@@ -1003,6 +1193,7 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
             }
             showBubble(msg, BubbleKind::Love, 5500UL);
         }
+        playSoundCue(SoundCue::Visit);
         recordEvent("visit_social");
         httpStatus = 200;
         return "{\"ok\":true}";
@@ -1056,6 +1247,8 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         rep["mac"] = rt.macStr;
         rep["name"] = cfg.name;
         rep["fw"] = FW_VERSION;
+        rep["fw_variant"] = SPROUT_ENABLE_SENSORS ? "sensors" : "standard";
+        rep["sensors_build"] = (bool)SPROUT_ENABLE_SENSORS;
         rep["theme"] = themeToName(cfg.theme);
         rep["character"] = characterToName(cfg.character);
         rep["accessory"] = accessoryToName(cfg.accessory);
@@ -1257,7 +1450,7 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         uint8_t treatCount = 5;
         rt.treatKind = (uint8_t)(((cfg.treats - 1) % treatCount) + 1);
         rt.treatStartMs = now;
-        rt.treatDurMs = (rt.treatKind == 5) ? ((cfg.character == CharacterId::Shepherd) ? 9500UL : 9000UL) : 8500UL;
+        rt.treatDurMs = (rt.treatKind == 5) ? ((cfg.character == CharacterId::Dog || cfg.character == CharacterId::Kitty) ? 9500UL : 9000UL) : 8500UL;
         rt.happyStartMs = now;
         rt.happyDurMs = 4500UL;
         renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
@@ -1265,29 +1458,237 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         const char* msg = "Yum! Berry magic!";
         if (cfg.character == CharacterId::Bunny) msg = "Crunch! Carrot magic!";
         else if (cfg.character == CharacterId::Raccoon) msg = "Yum! Cookie magic!";
-        else if (cfg.character == CharacterId::Shepherd) msg = "Arf! Bone treat magic!";
+        else if (cfg.character == CharacterId::Dog) msg = "Arf! Bone treat magic!";
+        else if (cfg.character == CharacterId::Kitty) msg = "Mew! Fishy treat magic!";
         if (rt.treatKind == 2) {
             if (cfg.character == CharacterId::Bunny) msg = "A mini Bunny hopped in!";
             else if (cfg.character == CharacterId::Raccoon) msg = "A mini Raccoon appeared!";
-            else if (cfg.character == CharacterId::Shepherd) msg = "A mini Pup trotted in!";
+            else if (cfg.character == CharacterId::Dog) msg = "A mini Pup trotted in!";
+            else if (cfg.character == CharacterId::Kitty) msg = "A mini Kitten padded in!";
             else msg = "A mini Sprout appeared!";
         }
         else if (rt.treatKind == 3) {
-            if (cfg.character == CharacterId::Shepherd) msg = "Rainbow bone magic!";
+            if (cfg.character == CharacterId::Dog) msg = "Rainbow bone magic!";
+            else if (cfg.character == CharacterId::Kitty) msg = "Rainbow fishy magic!";
             else msg = "Rainbow treat magic!";
         }
         else if (rt.treatKind == 4) {
-            if (cfg.character == CharacterId::Shepherd) msg = "Puppy zoomies! Woof!";
+            if (cfg.character == CharacterId::Dog) msg = "Puppy zoomies! Woof!";
+            else if (cfg.character == CharacterId::Kitty) msg = "3 AM Kitty zoomies! Mew!";
             else msg = "Sugar zoomies! Hehe!";
         }
         else if (rt.treatKind == 5) {
             if (cfg.character == CharacterId::Bunny) msg = "Carrot avalanche! Hehe!";
             else if (cfg.character == CharacterId::Raccoon) msg = "Trashcan jackpot! Apple core!";
-            else if (cfg.character == CharacterId::Shepherd) msg = "Fetch time! Tennis ball!";
+            else if (cfg.character == CharacterId::Dog) msg = "Fetch time! Tennis ball!";
+            else if (cfg.character == CharacterId::Kitty) msg = "Yarn ball chase! Purr!";
             else msg = "Fairy ring magic! Glowy!";
         }
         showBubble(msg, BubbleKind::Love, 3500UL);
+        playSoundCue(SoundCue::Treat);
         return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "sing") == 0) {
+        unsigned long now = millis();
+        rt.sleeping = false;
+        rt.manualSleepOverride = true;
+        applyBacklight();
+        rt.happyStartMs = now;
+        rt.happyDurMs = 3400UL;
+        renderer.triggerHearts((cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 120 : 78,
+                               (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions) ? 188 : 134, 5);
+        const char* smsg = "La la la~ Happy chirp!";
+        if (cfg.bdayMonth > 0 && cfg.bdayMonth == rt.month && cfg.bdayDay == rt.day) smsg = "Happy Birthday to you!";
+        else if (cfg.character == CharacterId::Dog) smsg = "Arf-arf! Happy song!";
+        else if (cfg.character == CharacterId::Kitty) smsg = "Mew~ purr-purr~!";
+        else if (cfg.character == CharacterId::Bunny) smsg = "Hop-hop! Happy tune!";
+        else if (cfg.character == CharacterId::Raccoon) smsg = "Chitter-chirp! Hehe!";
+        showBubble(smsg, BubbleKind::Love, 3200UL);
+        playSoundCue(SoundCue::Sing);
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "set_buzzer") == 0) {
+#if SPROUT_ENABLE_SENSORS
+        if (doc["mode"].is<const char*>()) {
+            cfg.buzzerMode = buzzerModeFromName(doc["mode"].as<const char*>());
+        }
+        if (doc["style"].is<const char*>()) {
+            cfg.buzzerStyle = buzzerStyleFromName(doc["style"].as<const char*>());
+        }
+        if (doc["quiet"].is<bool>()) {
+            cfg.buzzerQuiet = doc["quiet"].as<bool>();
+        }
+        if (doc["muted"].is<bool>()) {
+            cfg.buzzerMuted = doc["muted"].as<bool>();
+        }
+        if (doc["hourly"].is<bool>()) {
+            cfg.buzzerHourly = doc["hourly"].as<bool>();
+        }
+        saveSensorPrefs();
+        if (cfg.buzzerMode == BuzzerMode::Off || cfg.buzzerMuted) {
+            buzzer.stop();
+        }
+#endif
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "set_buzzer_muted") == 0) {
+#if SPROUT_ENABLE_SENSORS
+        if (doc["muted"].is<bool>()) {
+            cfg.buzzerMuted = doc["muted"].as<bool>();
+            if (!cfg.buzzerMuted && cfg.buzzerMode == BuzzerMode::Off) {
+                cfg.buzzerMode = BuzzerMode::Passive;
+            }
+            saveSensorPrefs();
+            if (cfg.buzzerMuted) {
+                buzzer.stop();
+            } else {
+                buzzer.play(SoundId::Tick, cfg, rt, true);
+            }
+        }
+#endif
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "test_buzzer") == 0) {
+#if SPROUT_ENABLE_SENSORS
+        const char* kind = doc["sound"] | "pat";
+        SoundId sid = SoundId::Pat;
+        if (strcasecmp(kind, "treat") == 0) sid = SoundId::Treat;
+        else if (strcasecmp(kind, "timer") == 0) sid = SoundId::TimerDone;
+        else if (strcasecmp(kind, "dizzy") == 0) sid = SoundId::Dizzy;
+        else if (strcasecmp(kind, "visit") == 0) sid = SoundId::Visit;
+        else if (strcasecmp(kind, "alert") == 0) sid = SoundId::Alert;
+        else if (strcasecmp(kind, "boot") == 0) sid = SoundId::Boot;
+        else if (strcasecmp(kind, "knock") == 0) sid = SoundId::Knock;
+        else if (strcasecmp(kind, "tumble") == 0) sid = SoundId::Tumble;
+        else if (strcasecmp(kind, "toy") == 0) sid = SoundId::ToyCatch;
+        else if (strcasecmp(kind, "giggle") == 0) sid = SoundId::Giggle;
+        else if (strcasecmp(kind, "sing") == 0) sid = SoundId::Sing;
+        else if (strcasecmp(kind, "hourly") == 0) sid = SoundId::Hourly;
+        else if (strcasecmp(kind, "sleep") == 0) sid = SoundId::Sleep;
+        else if (strcasecmp(kind, "wake") == 0) sid = SoundId::Wake;
+        if (cfg.buzzerMode == BuzzerMode::Off) {
+            SproutConfig tmpCfg = cfg;
+            tmpCfg.buzzerMode = BuzzerMode::Passive;
+            buzzer.play(sid, tmpCfg, rt, true);
+        } else {
+            buzzer.play(sid, cfg, rt, true);
+        }
+#endif
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "set_imu") == 0) {
+#if SPROUT_ENABLE_SENSORS
+        if (doc["enabled"].is<bool>()) cfg.imuEnabled = doc["enabled"].as<bool>();
+        if (doc["shake_react"].is<bool>()) cfg.imuShakeReact = doc["shake_react"].as<bool>();
+        if (doc["flip_sleep"].is<bool>()) cfg.imuFlipSleep = doc["flip_sleep"].as<bool>();
+        if (doc["auto_rotate"].is<bool>()) cfg.imuAutoRotate = doc["auto_rotate"].as<bool>();
+        if (doc["invert_tilt"].is<bool>()) cfg.imuInvertTilt = doc["invert_tilt"].as<bool>();
+        if (doc["roll_toy"].is<bool>()) cfg.imuRollToy = doc["roll_toy"].as<bool>();
+        if (doc["knock_react"].is<bool>()) cfg.imuKnockReact = doc["knock_react"].as<bool>();
+        if (!cfg.imuEnabled) {
+            rt.imuTiltX = 0.0f;
+            rt.imuTiltY = 0.0f;
+            rt.imuUprightDot = 1.0f;
+            rt.toyActive = false;
+        }
+        if (!cfg.imuRollToy) {
+            rt.toyActive = false;
+        }
+        saveSensorPrefs();
+#endif
+        return buildStatusJson();
+    }
+
+    if (strcmp(cmd, "imu_calibrate") == 0) {
+        bool ok = false;
+#if SPROUT_ENABLE_SENSORS
+        ok = imu.calibrateUpright(cfg, rt);
+        if (ok) {
+            saveSensorPrefs();
+            buzzer.play(SoundId::Tick, cfg, rt, true);
+        }
+#endif
+        JsonDocument rep;
+        rep["ok"] = ok;
+        rep["event"] = "imu_calibrate";
+        rep["sensors_build"] = (bool)SPROUT_ENABLE_SENSORS;
+        rep["imu_present"] = rt.imuPresent;
+        rep["imu_calibrated"] = cfg.imuCalibrated;
+        String out;
+        serializeJson(rep, out);
+        return out;
+    }
+
+    if (strcmp(cmd, "imu_cal_start") == 0) {
+        bool ok = false;
+#if SPROUT_ENABLE_SENSORS
+        ok = imu.startGuidedCalibration(cfg, rt);
+        if (ok) {
+            rt.toyActive = false;
+            applyBacklight();
+            buzzer.play(SoundId::Tick, cfg, rt, true);
+        }
+#endif
+        JsonDocument rep;
+        rep["ok"] = ok;
+        rep["event"] = "imu_cal_state";
+        rep["sensors_build"] = (bool)SPROUT_ENABLE_SENSORS;
+        rep["imu_present"] = rt.imuPresent;
+        rep["step"] = rt.imuCalStep;
+        rep["pct"] = rt.imuCalPct;
+        rep["steady"] = rt.imuCalSteady;
+        rep["tilt_x"] = (int)roundf(rt.imuTiltX * 100.0f);
+        rep["tilt_y"] = (int)roundf(rt.imuTiltY * 100.0f);
+        rep["upright"] = (int)roundf(rt.imuUprightDot * 100.0f);
+        rep["calibrated"] = cfg.imuCalibrated;
+        rep["full_basis"] = cfg.imuHasFullBasis;
+        String out;
+        serializeJson(rep, out);
+        return out;
+    }
+
+    if (strcmp(cmd, "imu_cal_poll") == 0) {
+        JsonDocument rep;
+        rep["ok"] = (bool)SPROUT_ENABLE_SENSORS && rt.imuPresent;
+        rep["event"] = "imu_cal_state";
+        rep["sensors_build"] = (bool)SPROUT_ENABLE_SENSORS;
+        rep["imu_present"] = rt.imuPresent;
+        rep["step"] = rt.imuCalStep;
+        rep["pct"] = rt.imuCalPct;
+        rep["steady"] = rt.imuCalSteady;
+        rep["tilt_x"] = (int)roundf(rt.imuTiltX * 100.0f);
+        rep["tilt_y"] = (int)roundf(rt.imuTiltY * 100.0f);
+        rep["upright"] = (int)roundf(rt.imuUprightDot * 100.0f);
+        rep["calibrated"] = cfg.imuCalibrated;
+        rep["full_basis"] = cfg.imuHasFullBasis;
+        String out;
+        serializeJson(rep, out);
+        return out;
+    }
+
+    if (strcmp(cmd, "imu_cal_cancel") == 0) {
+#if SPROUT_ENABLE_SENSORS
+        imu.cancelGuidedCalibration(rt);
+        applyBacklight();
+#endif
+        JsonDocument rep;
+        rep["ok"] = true;
+        rep["event"] = "imu_cal_state";
+        rep["sensors_build"] = (bool)SPROUT_ENABLE_SENSORS;
+        rep["imu_present"] = rt.imuPresent;
+        rep["step"] = rt.imuCalStep;
+        rep["pct"] = rt.imuCalPct;
+        rep["steady"] = rt.imuCalSteady;
+        rep["calibrated"] = cfg.imuCalibrated;
+        rep["full_basis"] = cfg.imuHasFullBasis;
+        String out;
+        serializeJson(rep, out);
+        return out;
     }
 
     if (strcmp(cmd, "set_mode") == 0) {
@@ -1475,6 +1876,7 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
             rt.sleeping = false;
             rt.manualSleepOverride = true;
             applyBacklight();
+            playSoundCue(SoundCue::TimerStart);
         } else if (strcasecmp(act, "pause") == 0) {
             if (rt.timerRunning) {
                 rt.timerPaused = !rt.timerPaused;
@@ -1510,12 +1912,14 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
     if (strcmp(cmd, "set_sleep") == 0) {
         bool target = doc["sleeping"] | (!rt.sleeping);
         rt.sleeping = target;
+        rt.imuFlipSleeping = false;
         if (target) {
             rt.moodOverride = MoodOverride::Auto;
             clearWakeAnimations();
         }
         rt.manualSleepOverride = true;
         applyBacklight();
+        playSoundCue(target ? SoundCue::Sleep : SoundCue::Wake);
         return buildStatusJson();
     }
 
@@ -1576,6 +1980,7 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
         if (secs > 0 && strlen(txt) > 0) {
             rt.bubbleStartMs = millis();
             rt.bubbleDurMs = (unsigned long)secs * 1000UL;
+            playSoundCue(SoundCue::Bubble);
         } else {
             rt.bubbleDurMs = 0;
         }
@@ -1629,7 +2034,15 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
             rt.windKmh = doc["wind_kmh"].as<float>();
         }
         if (doc["alert"].is<const char*>()) {
-            rt.alertKind = alertFromName(doc["alert"].as<const char*>());
+            AlertKind nextAlert = alertFromName(doc["alert"].as<const char*>());
+#if SPROUT_ENABLE_SENSORS
+            if (nextAlert != AlertKind::None && nextAlert != lastChirpAlert &&
+                (nextAlert == AlertKind::Tornado || nextAlert == AlertKind::Storm)) {
+                playSoundCue(SoundCue::Alert);
+            }
+            lastChirpAlert = nextAlert;
+#endif
+            rt.alertKind = nextAlert;
         }
         if (doc["alert_title"].is<const char*>()) {
             strncpy(rt.alertTitle, doc["alert_title"].as<const char*>(), sizeof(rt.alertTitle) - 1);
@@ -1850,25 +2263,221 @@ void handleTouch() {
             triggerPetReaction(true);
             return;
         }
+        playSoundCue(SoundCue::Tick);
         recordEvent("touch_double");
     } else if (ev == TouchEvent::LongPress) {
         if (cfg.longPressAction == 1) {
             toggleQuickFocusTimer();
+            playSoundCue(SoundCue::TimerStart);
         } else if (cfg.longPressAction == 2) {
             cfg.mode = (cfg.mode == ScreenMode::Potions) ? ScreenMode::Pet : ScreenMode::Potions;
             saveConfig();
+            playSoundCue(SoundCue::Tick);
         } else {
             rt.sleeping = !rt.sleeping;
+            rt.imuFlipSleeping = false;
             if (rt.sleeping) {
                 rt.moodOverride = MoodOverride::Auto;
                 clearWakeAnimations();
             }
             rt.manualSleepOverride = true;
             applyBacklight();
+            playSoundCue(rt.sleeping ? SoundCue::Sleep : SoundCue::Wake);
         }
         recordEvent("touch_hold");
     }
 }
+
+#if SPROUT_ENABLE_SENSORS
+unsigned long lastToyStepMs = 0;
+
+void updateRollingMeadowToy() {
+    unsigned long now = millis();
+    bool canPlay = cfg.imuEnabled && cfg.imuRollToy && rt.imuPresent &&
+                   !rt.sleeping && cfg.mode == ScreenMode::Pet &&
+                   rt.visitState == VisitState::Home &&
+                   rt.imuCalStep == 0 && !rt.pairingActive &&
+                   !isSpanActive(now, rt.tumbleStartMs, rt.tumbleDurMs) &&
+                   !isSpanActive(now, rt.treatStartMs, rt.treatDurMs) &&
+                   !isSpanActive(now, rt.dizzyStartMs, rt.dizzyDurMs);
+
+    if (!canPlay) {
+        rt.toyActive = false;
+        lastToyStepMs = now;
+        return;
+    }
+
+    float dt = (lastToyStepMs == 0) ? 0.03f : (float)(now - lastToyStepMs) / 1000.0f;
+    if (dt < 0.015f) return;
+    if (dt > 0.07f) dt = 0.07f;
+    lastToyStepMs = now;
+
+    float tx = rt.imuTiltX;
+    if (fabsf(tx) >= 0.37f) {
+        rt.toyLastTiltMs = now;
+        if (!rt.toyActive) {
+            rt.toyActive = true;
+            rt.toyBuddyX = constrain(78.0f + tx * 20.0f, 44.0f, 196.0f);
+            rt.toyX = (tx > 0.0f) ? 168.0f : 44.0f;
+            rt.toyVx = tx * 80.0f;
+            rt.toyLastCatchMs = now - 1600UL;
+        }
+    }
+
+    if (!rt.toyActive) return;
+
+    // Roll toy with gravity + gentle meadow grass friction
+    rt.toyVx += tx * 210.0f * dt;
+    rt.toyVx *= 0.94f;
+    rt.toyX += rt.toyVx * dt;
+    if (rt.toyX < 18.0f) {
+        rt.toyX = 18.0f;
+        rt.toyVx = fabsf(rt.toyVx) * 0.55f + 16.0f;
+    } else if (rt.toyX > 222.0f) {
+        rt.toyX = 222.0f;
+        rt.toyVx = -fabsf(rt.toyVx) * 0.55f - 16.0f;
+    }
+
+    // Buddy trots eagerly after the rolling toy
+    float targetBuddyX = constrain(rt.toyX, 38.0f, 202.0f);
+    float dx = targetBuddyX - rt.toyBuddyX;
+    float maxStep = 72.0f * dt;
+    if (dx > maxStep) dx = maxStep;
+    else if (dx < -maxStep) dx = -maxStep;
+    rt.toyBuddyX += dx;
+
+    // Catch check for hearts + joyful chirp + playful boop launch
+    if (fabsf(rt.toyX - rt.toyBuddyX) < 17.0f && (now - rt.toyLastCatchMs >= 2200UL)) {
+        rt.toyLastCatchMs = now;
+        rt.happyStartMs = now;
+        rt.happyDurMs = 2200UL;
+        renderer.triggerHearts((int)rt.toyBuddyX, 134, 4);
+        playSoundCue(SoundCue::ToyCatch);
+        float pushDir = (fabsf(tx) >= 0.25f) ? ((tx > 0.0f) ? 1.0f : -1.0f)
+                                             : ((rt.toyBuddyX < 120.0f) ? 1.0f : -1.0f);
+        rt.toyVx = pushDir * 115.0f;
+        rt.toyX = constrain(rt.toyBuddyX + pushDir * 22.0f, 20.0f, 220.0f);
+        if (!isSpanActive(now, rt.bubbleStartMs, rt.bubbleDurMs)) {
+            const char* cmsg = "Got the berry!";
+            if (cfg.character == CharacterId::Bunny) cmsg = "Caught the carrot!";
+            else if (cfg.character == CharacterId::Raccoon) cmsg = "Got the cookie!";
+            else if (cfg.character == CharacterId::Dog) cmsg = "Good catch! Woof!";
+            else if (cfg.character == CharacterId::Kitty) cmsg = "Pounced the yarn! Mew!";
+            showBubble(cmsg, BubbleKind::Love, 2200UL);
+        }
+    }
+
+    // Quietly tuck the toy away once cube sits flat for ~3.6 seconds
+    if (fabsf(tx) < 0.25f && (now - rt.toyLastTiltMs > 3600UL)) {
+        rt.toyActive = false;
+    }
+}
+
+void handleImu() {
+    uint8_t nextRot = cfg.rotation;
+    ImuEvent ev = imu.update(cfg, rt, nextRot);
+    updateRollingMeadowToy();
+    if (ev == ImuEvent::None) return;
+
+    unsigned long now = millis();
+    if (ev == ImuEvent::CalStepDone) {
+        buzzer.play(SoundId::Tick, cfg, rt, true);
+    } else if (ev == ImuEvent::CalAllDone) {
+        saveSensorPrefs();
+        applyBacklight();
+        buzzer.play(SoundId::Treat, cfg, rt, true);
+        renderer.triggerHearts(120, 128, 5);
+        recordEvent("imu_calibrated");
+    } else if (ev == ImuEvent::Shake) {
+        if (rt.sleeping) return;
+        rt.dizzyStartMs = now;
+        rt.dizzyDurMs = 3600UL;
+        rt.snowglobeStartMs = now;
+        rt.snowglobeDurMs = 5200UL;
+        rt.happyStartMs = now;
+        rt.happyDurMs = 2600UL;
+        rt.toyActive = false;
+        bool centered = (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions);
+        renderer.triggerHearts(centered ? 120 : 78, centered ? 188 : 134, 4);
+        const char* msg = ((rt.imuShakes % 2) == 1) ? "Wheee! Snowglobe!" : "Sparkle swirl!";
+        if (cfg.character == CharacterId::Dog) msg = "Shake-shake! Woof!";
+        else if (cfg.character == CharacterId::Kitty) msg = "Whoa! Sparkly paws!";
+        else if (cfg.character == CharacterId::Bunny) msg = "Whoa! Snowglobe hop!";
+        else if (cfg.character == CharacterId::Raccoon) msg = "Whoa! Sparkle storm!";
+        showBubble(msg, BubbleKind::Love, 3400UL);
+        playSoundCue(SoundCue::Dizzy);
+        recordEvent("imu_shake");
+    } else if (ev == ImuEvent::Knock) {
+        rt.curiousStartMs = now;
+        rt.curiousDurMs = 2800UL;
+        if (rt.sleeping) {
+            showBubble("Hmm? Zzz...", BubbleKind::Note, 2400UL);
+            playSoundCue(SoundCue::Tick);
+        } else {
+            rt.happyStartMs = now;
+            rt.happyDurMs = 2200UL;
+            bool centered = (cfg.mode == ScreenMode::Clock || cfg.mode == ScreenMode::Potions);
+            renderer.triggerHearts(centered ? 120 : 78, centered ? 188 : 134, 3);
+            const char* msg = ((rt.imuKnocks % 2) == 1) ? "Knock knock! Who's there?" : "Hewwo? I heard a tap!";
+            if (cfg.character == CharacterId::Dog) msg = "Arf? Who's at the door?";
+            else if (cfg.character == CharacterId::Kitty) msg = "Mew? What was that tap?";
+            else if (cfg.character == CharacterId::Bunny) msg = "Ears up! Who knocked?";
+            else if (cfg.character == CharacterId::Raccoon) msg = "Tap tap? Got snacks?";
+            showBubble(msg, BubbleKind::Love, 3000UL);
+            playSoundCue(SoundCue::Knock);
+        }
+        recordEvent("imu_knock");
+    } else if (ev == ImuEvent::TumbleLeft || ev == ImuEvent::TumbleRight) {
+        if (rt.sleeping) return;
+        rt.tumbleStartMs = now;
+        rt.tumbleDurMs = 1450UL;
+        rt.tumbleDir = (ev == ImuEvent::TumbleRight) ? 1 : -1;
+        rt.happyStartMs = now;
+        rt.happyDurMs = 2400UL;
+        rt.toyActive = false;
+        const char* msg = "Whoa! Roly-poly!";
+        if (cfg.character == CharacterId::Dog) msg = "Barrel roll! Arf!";
+        else if (cfg.character == CharacterId::Kitty) msg = "Acrobat kitty! Purr!";
+        else if (cfg.character == CharacterId::Bunny) msg = "Binky tumble!";
+        else if (cfg.character == CharacterId::Raccoon) msg = "Tumble roll! Hehe!";
+        showBubble(msg, BubbleKind::Love, 2600UL);
+        playSoundCue(SoundCue::Tumble);
+        recordEvent("imu_tumble");
+    } else if (ev == ImuEvent::FlipDown) {
+        if (!rt.sleeping) {
+            rt.sleeping = true;
+            rt.imuFlipSleeping = true;
+            rt.manualSleepOverride = true;
+            rt.moodOverride = MoodOverride::Auto;
+            rt.toyActive = false;
+            clearWakeAnimations();
+            applyBacklight();
+            playSoundCue(SoundCue::Sleep);
+            recordEvent("imu_flip_sleep");
+        }
+    } else if (ev == ImuEvent::FlipUp) {
+        if (rt.sleeping && rt.imuFlipSleeping) {
+            rt.sleeping = false;
+            rt.imuFlipSleeping = false;
+            rt.manualSleepOverride = isScheduledSleepTime() ? true : false;
+            applyBacklight();
+            showBubble("Peekaboo! Back up!", BubbleKind::Love, 3000UL);
+            playSoundCue(SoundCue::Wake);
+            recordEvent("imu_flip_wake");
+        }
+    } else if (ev == ImuEvent::AutoRotate) {
+        nextRot = nextRot % 4;
+        if (nextRot != cfg.rotation) {
+            cfg.rotation = nextRot;
+            tft.setRotation(cfg.rotation);
+            prefs.begin("sprout", false);
+            prefs.putUChar("rot", cfg.rotation);
+            prefs.end();
+            recordEvent("imu_rotate");
+        }
+    }
+}
+#endif
 
 void updateVisitsAndPairing() {
     unsigned long now = millis();
@@ -1948,10 +2557,15 @@ void setup() {
 
     // 4. Calibrate top capacitive touch button (GPIO 32)
     touchBtn.begin(TOUCH_PIN);
+#if SPROUT_ENABLE_SENSORS
+    buzzer.begin(BUZZER_PIN);
+    imu.begin(cfg, rt, IMU_SDA_PIN, IMU_SCL_PIN);
+#endif
 
     // 5. Render initial cozy frame & fade in backlight
     renderer.renderFrame(cfg, rt);
     applyBacklight();
+    playSoundCue(SoundCue::Boot);
 
     // 6. Start async Wi-Fi / mDNS / HTTP server
     net.begin(
@@ -1977,6 +2591,8 @@ void setup() {
     readyDoc["event"] = "ready";
     readyDoc["name"] = cfg.name;
     readyDoc["fw"] = FW_VERSION;
+    readyDoc["fw_variant"] = SPROUT_ENABLE_SENSORS ? "sensors" : "standard";
+    readyDoc["sensors_build"] = (bool)SPROUT_ENABLE_SENSORS;
     readyDoc["device_id"] = rt.deviceId;
     readyDoc["hostname"] = String(rt.hostname) + ".local";
     readyDoc["paired"] = isPaired();
@@ -2001,6 +2617,7 @@ void updateFocusTimer() {
             rt.confettiDurMs = 7000UL;
             renderer.triggerHearts(78, 128, 7);
             showBubble("Focus complete! Great job!", BubbleKind::Love, 9000UL);
+            playSoundCue(SoundCue::TimerDone);
             recordEvent("timer_done");
         } else {
             rt.timerRemSec -= elapsed;
@@ -2010,12 +2627,19 @@ void updateFocusTimer() {
 
 void midFrameService() {
     handleTouch();
+#if SPROUT_ENABLE_SENSORS
+    buzzer.update(cfg);
+#endif
     net.pumpClient();
 }
 
 void loop() {
     processSerial();
     handleTouch();
+#if SPROUT_ENABLE_SENSORS
+    buzzer.update(cfg);
+    handleImu();
+#endif
     net.update();
     updateSleepSchedule();
     updateFocusTimer();

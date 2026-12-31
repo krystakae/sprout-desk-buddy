@@ -19,6 +19,8 @@ _ASYNC_EVENTS = frozenset({
     "touch_tap", "touch_double", "touch_hold", "timer_done", "ready",
     "paired", "pairing_reset", "visit_start", "visit_end", "visit_arrived",
     "visit_pat", "visit_social",
+    "imu_shake", "imu_knock", "imu_tumble", "imu_calibrated",
+    "imu_flip_sleep", "imu_flip_wake", "imu_rotate",
 })
 
 

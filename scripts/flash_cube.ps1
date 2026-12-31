@@ -1,13 +1,20 @@
-# Flash Sprout firmware to NM-TV-1.54 over USB
+# Flash Sprout firmware to NM-TV-1.54 over USB (pass -Sensors for Beeper + MPU-6050 Mod build)
 param(
     [string]$Port = "COM4",
-    [ValidateSet("nmtv154", "nmtv154_vspi")]
+    [ValidateSet("nmtv154", "nmtv154_sensors", "nmtv154_vspi", "nmtv154_vspi_sensors")]
     [string]$Env = "nmtv154",
+    [switch]$Sensors,
     [switch]$NoReset
 )
+if ($Sensors -and $Env -eq "nmtv154") {
+    $Env = "nmtv154_sensors"
+} elseif ($Sensors -and $Env -eq "nmtv154_vspi") {
+    $Env = "nmtv154_vspi_sensors"
+}
 $ErrorActionPreference = "Stop"
 $projDir = Split-Path -Parent $PSScriptRoot
-$pio = Join-Path $projDir ".venv\Scripts\pio.exe"
+$globalPio = Join-Path $env:USERPROFILE ".platformio\penv\Scripts\pio.exe"
+$pio = if (Test-Path $globalPio) { $globalPio } else { Join-Path $projDir ".venv\Scripts\pio.exe" }
 
 if ($NoReset) {
     & $pio run -d (Join-Path $projDir "firmware") -e $Env

@@ -2,7 +2,7 @@
 ; Built with NSIS v3.11 built-in includes only.
 
 !ifndef APP_VERSION
-  !define APP_VERSION "1.3.0"
+  !define APP_VERSION "1.4.0"
 !endif
 !ifndef SOURCE_DIR
   !define SOURCE_DIR "..\dist\Sprout"
@@ -272,6 +272,8 @@ Section "Uninstall"
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\sprout-firmware.bin"
   Delete "$INSTDIR\sprout-firmware-merged.bin"
+  Delete "$INSTDIR\sprout-firmware-sensors.bin"
+  Delete "$INSTDIR\sprout-firmware-sensors-merged.bin"
   Delete "$INSTDIR\sprout.ico"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

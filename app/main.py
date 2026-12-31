@@ -177,14 +177,24 @@ def main() -> None:
         nxt = "clock" if cur == "pet" else ("potions" if cur == "clock" else "pet")
         return api.set_mode(nxt)
 
+    def _toggle_buzzer_mute() -> dict[str, Any]:
+        cur = bool(api.transport.last_status.get("buzzer_muted"))
+        return api.set_buzzer_muted(not cur)
+
     def setup_tray() -> None:
         menu = pystray.Menu(
             pystray.MenuItem("Open Sprout", show_window, default=True),
             pystray.MenuItem("Pet Sprout", lambda *_: run_tray_action(api.pet_sprout)),
             pystray.MenuItem("Give Treat", lambda *_: run_tray_action(api.give_treat)),
+            pystray.MenuItem("Play Cute Chirp / Sing", lambda *_: run_tray_action(api.sing_sprout)),
             pystray.MenuItem("Start 25m Focus", lambda *_: run_tray_action(lambda: api.start_timer(25, "Focus"))),
             pystray.MenuItem("Send Tea Break", lambda *_: run_tray_action(lambda: api.send_note("Cozy tea break time!", 15, "note"))),
             pystray.MenuItem("Switch View (Pet / Clock / Potions)", lambda *_: run_tray_action(_cycle_view)),
+            pystray.MenuItem(
+                "Silence / Unmute Cube Beeper",
+                lambda *_: run_tray_action(_toggle_buzzer_mute),
+                checked=lambda _item: bool(api.transport.last_status.get("buzzer_muted")),
+            ),
             pystray.MenuItem(
                 "Tuck In / Wake Up",
                 lambda *_: run_tray_action(lambda: api.set_sleep(

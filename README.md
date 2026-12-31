@@ -18,20 +18,20 @@
 
 ## ✨ Say Hewwo to Sprout!
 
-**Sprout** is an adorable, super chill cottagecore desk buddy (pick **Sprout the Mushroom**, **Woodland Bunny**, **Woodland Raccoon**, or **German Shepherd**, each with their own cozy custom home!) on a 1.54" mini cube! Paired with our cute Windows helper app, your buddy connects right over **USB-C** *or* your **home Wi-Fi** so they can sit wherever makes your desk extra cozy. UwU
+**Sprout** is an adorable, super chill cottagecore desk buddy (pick **Sprout the Mushroom**, **Woodland Bunny**, **Woodland Raccoon**, **Cozy Dog**, or **Calico Kitty**, each with their own cozy custom home!) on a 1.54" mini cube! Paired with our cute Windows helper app, your buddy connects right over **USB-C** *or* your **home Wi-Fi** so they can sit wherever makes your desk extra cozy. UwU
 
 ### 🌸 What Sprout Can Do
 
 | Cute Feature | Cozy Little Details |
 | :--- | :--- |
-| 🐾 **4 Chooseable Desk Buddies!** | Pick **Sprout (Mushroom)**, **Woodland Bunny** (tall wiggling ears & cotton tail), **Woodland Raccoon** (bandit eye mask & swishing striped tail), or **German Shepherd** (pointy ears, cozy coat & fluffy tail)! All 4 are unlocked right away, share your pat count & friendship level, and fit every hat, scarf, weather prop, and On Air headset! |
-| 🏡 **4 Custom Cozy Homes** | Each character lives in their own hand-drawn home: **Sprout's mossy log cottage**, **Bunny's flower-topped burrow hill** (with a little carrot sprout!), **Raccoon's hollow tree-stump den** (with shelf mushrooms & acorns!), and **German Shepherd's cozy mossy doghouse**! At bedtime, your buddy tucks into their candlelit doorway under a leaf blanket with floaty `z Z` bubbles! |
+| 🐾 **5 Chooseable Desk Buddies!** | Pick **Sprout (Mushroom)**, **Woodland Bunny** (tall wiggling ears & cotton tail), **Woodland Raccoon** (bandit eye mask & swishing striped tail), **Cozy Dog** (sitting fluffy shepherd-styled pup with gold collar tag & happy tongue blep!), or **Calico Kitty** (seated calico/tabby cat with swishing tail, whiskers & pink bell collar)! All 5 are unlocked right away, share your pat count & friendship level, and fit every hat, scarf, weather prop, and On Air headset! |
+| 🏡 **5 Custom Cozy Homes** | Each character lives in their own hand-drawn home: **Sprout's mossy log cottage**, **Bunny's flower-topped burrow hill** (with a little carrot sprout!), **Raccoon's hollow tree-stump den** (with shelf mushrooms & acorns!), **Dog's cozy mossy doghouse**, and **Kitty's woven yarn-basket cat cottage** (with cat-ear roof & doorstep yarn ball)! At bedtime, your buddy tucks into their candlelit doorway under a leaf blanket with floaty `z Z` bubbles! |
 | 🔒 **Private 6-Digit PIN Pairing** | Have more than one Sprout cube on the same Wi-Fi? No more mix-ups! Every cube has its own special ID and links 1-to-1 with just *your* computer using a cute 6-digit code right on the cube screen. Nobody else's PC can hijack your buddy! Need to move them? Unpair anytime in the app, hold the top pad for 8 seconds, or reset over USB (your pats and Wi-Fi stay totally safe!). |
 | 🍄 **Buddy Visits & Playdates!** | Got two or more Sprouts on your home Wi-Fi? Send your buddy over for a playdate, or let them surprise-visit each other when both are awake and relaxing (even with your PCs turned off!). Your screen puts up a teeny wooden `"Visiting <Name>!"` sign while your friend hops right onto the screen as their *real* character, coat color, and hat! Petting the cube sends hearts and bonus pats to both buddies, plus you can send treats, **big hugs**, **sparkles/confetti**, cheeky **boops**, and sweet wave notes anytime. ( ^ o ^ ) |
 | 🍵 **Cozy Idle Life & Forest Frens** | When your buddy is calm and awake, they might sip a warm mug of tea, read a wee storybook, or water wildflowers. Keep an eye out for a fluttering butterfly, doorstep snail, rooftop robin, or wishing shooting star! |
 | 🎄 **Holidays & Birthday Party** | Twinkly fairy lights in December, spring sakura petals (Mar-Apr), swirling autumn leaves (Oct), New Year's fireworks, a hidden **Easter basket & painted eggs** outfit for Bunny every Easter, and a party hat with a candlelit birthday cake slice on your special day! |
-| 🎨 **4 Buddies, 6 Themes & Cute Hats** | Choose **Sprout Mushroom** (Mossy Log Cottage), **Woodland Bunny** (Flowery Burrow), **Woodland Raccoon** (Tree-Stump Den), or **German Shepherd** (Cozy Mossy Doghouse)! Pick **Classic**, **Sakura Pink**, **Sage Moss**, **Autumn Amber**, **Lavender Mist**, or **Blueberry Mist**, add **Seasonal** / **Daily Surprise** (9 hats!) / manual hats including **Tiny Frog Friend**, **Artist Beret**, **Angel Halo**, and **Cowboy Hat**, give your buddy a **Custom Name**, and save 1-click **Outfit Presets**! |
-| 🍓 **Tailored Treats & 5th Specials** | Toss your buddy a yummy treat (wild strawberry for Sprout, orange carrot for Bunny, chocolate-chip cookie for Raccoon, cream dog bone for German Shepherd) for **5 rotating surprises** each: **Treat Glow** sparkles, a **Mini Baby Buddy**, **Rainbow & Butterflies**, silly **Sugar Zoomies**, plus hidden 5th specials (**Fairy Ring** for Sprout, **Carrot Avalanche** for Bunny, **Trashcan Apple-Core Dive** for Raccoon, and **Tennis Ball Fetch Zoomies** for German Shepherd)! |
+| 🎨 **5 Buddies, 6 Themes & Cute Hats** | Open the clean **✨ Customize Buddy** popup menu to switch between **Sprout**, **Bunny**, **Raccoon**, **Dog**, and **Kitty**, pick **Classic**, **Sakura Pink**, **Sage Moss**, **Autumn Amber**, **Lavender Mist**, or **Blueberry Mist**, add **Seasonal** / **Daily Surprise** (9 hats!) / manual hats including **Tiny Frog Friend**, **Artist Beret**, **Angel Halo**, and **Cowboy Hat**, preview any time-of-day or weather mood, and save 1-click **Outfit Presets**! |
+| 🍓 **Tailored Treats & 5th Specials** | Toss your buddy a yummy treat (wild strawberry for Sprout, orange carrot for Bunny, chocolate-chip cookie for Raccoon, cream dog bone for Dog, crispy fish cracker for Kitty) for **5 rotating surprises** each: **Treat Glow** sparkles, a **Mini Baby Buddy**, **Rainbow & Butterflies**, silly **Sugar Zoomies**, plus hidden 5th specials (**Fairy Ring** for Sprout, **Carrot Avalanche** for Bunny, **Trashcan Apple-Core Dive** for Raccoon, **Tennis Ball Fetch** for Dog, and **Yarn Ball Chase** for Kitty)! |
 | 💖 **Friendship Levels** | Every head pat builds your friendship (`Lv.1` to `Lv.5`), unlocking the shiny **Golden Crown** at 100 pats and **Rainbow Sparkle Hearts** at 500 pats! |
 | 🌦 **Live Weather & Storm Alerts** | Free **Open-Meteo** + official US **National Weather Service** alerts with zero keys! Sunglasses on hot sunny days, a leaf umbrella in the rain, a snuggly knit scarf when chilly, **lightning** in storms, a **swirly tornado funnel** during warnings, and a **goofy fly-away & waddle-back** skit when it's super windy! |
 | 🎙 **"On Air" Call Mode** | Spots when your mic or webcam is active (**Discord**, **Zoom**, **Teams**, **Slack**, **Webex**, **OBS**) and pops a tiny **headset & boom mic** onto Sprout with a pulsing `ON AIR` pill on Clock view! |
@@ -41,6 +41,7 @@
 | ⏱ **Focus Buddy, Countdowns & Notes** | Cute reading glasses + countdown bar with party confetti at `0:00`, **Event Countdown** pills on Clock view, speech-bubble notes, daily reminders, and gentle sip-water & stretch nudges! |
 | 📶 **Snappy Wi-Fi, Signal Meter & Scanner** | Click **Scan Wi-Fi** in the **Connect** tab to pick your 2.4 GHz network in one click! Under the hood, Sprout keeps Wi-Fi sleep turned off, uses cleaner 20 MHz (`HT20`) radio bandwidth, picks the strongest mesh access point automatically, self-heals dropped connections, and runs slow buddy/weather checks on the ESP32's second core so screen taps stay buttery smooth. Plus you get a live **Signal strength pill** and tunable **Wi-Fi Radio Power** presets (`Max 19.5 dBm`, `Balanced 17 dBm`, `Low-Noise 15 dBm`) right in the app! |
 | ⚡ **Quiet Auto-Updates & Easy Upgrades** | Turn on quiet auto-updates so both the app *and* your paired cube gently stay fresh from GitHub (politely waiting if you're gaming, in a call, focusing, or hosting a buddy!). Older `v1.1.2` cubes show up with a friendly **Update to Pair** button so you can upgrade wirelessly without opening the cube! |
+| 🔔 **Optional Maker Mods (2 Firmware Options!)** | Choose **Standard Firmware** for stock cubes, or solder in a mini **`YMD-12095` / piezo buzzer** + **`MPU-6050` accelerometer** using our annotated PCB guide and pick **Beeper + MPU-6050 Mod** in **⚙ Settings -> Wi-Fi & Weather**! Includes **species-specific cute beeper voices** (Dog double-yip, Kitty purr-mew, Bunny hop-pips, Raccoon chitter, Sprout boops), a **🎵 Sing / Chirp** button, optional **top-of-hour retro watch pip**, **1-click Silence** in the top bar & tray menu, a simple **3-step animated Accelerometer Calibration guide** (Flat -> Tilt Left -> Tilt Forward + live 3D mirror test), a **Rolling Meadow Toy** to chase when tilted, playful **steep-tilt roly-poly tumbles**, **snowglobe sparkle shakes**, **desk knock / side-tap curious peeks**, sloshing PC Potion jars, and flip-face-down naps! |
 
 ---
 
@@ -50,19 +51,17 @@
 2. **First-Time Cube Setup (Only Once!):**
    * Gently slide open your **NM-TV-1.54** cube shell to peek at the back of the little board (check the easy photo guide in [**`docs/HARDWARE.md`**](docs/HARDWARE.md)).
    * Unplug USB-C, touch tweezers across the two **`BOOT`** silver pads, plug USB-C back in for ~1 second, then let go (the screen stays dark, that means it's ready!).
-   * In the **Sprout** app, click **☁ Connect** > **First-Time USB Cube Flasher**, pick your `COM` port, and hit **🔌 Flash via USB**!
+   * In the **Sprout** app, click **⚙ Settings** > **☁ Wi-Fi & Weather** > **First-Time USB Cube Flasher**, pick your `COM` port, and hit **🔌 Flash via USB**!
 3. **Pair Your Little Guy (6-Digit Code!):**
    * Click **↻ Scan** in the pairing card at the top of the app (it checks both USB and Wi-Fi!).
    * Click **Pair** next to your cube, type in the **6-digit code** glowing on the cube's tiny screen, and click **Confirm Pairing**. Yay, you're besties now!
 4. **Hop on Wi-Fi & Set Your City:**
-   * Snap the cube shell shut! Open **☁ Connect**, click **Scan Wi-Fi**, pick your **2.4 GHz** network, pop in your password, and hit **Save & Connect**.
+   * Snap the cube shell shut! Open **⚙ Settings** > **☁ Wi-Fi & Weather**, click **Scan Wi-Fi**, pick your **2.4 GHz** network, pop in your password, and hit **Save & Connect**.
    * Now you can unplug and set your buddy anywhere on a USB charger! Type your **City or ZIP** for live weather, 3-day forecasts, and severe weather alerts.
-5. **Explore the 5 Cozy Tabs:**
-   * **💬 Notes** (bubbles, daily reminders, countdowns, water & stretch nudges)
-   * **🍄 Buddies** (send Sprout on Wi-Fi playdates, toss strawberries, send waves!)
-   * **⏱ Focus** (Pomodoro timer, Now Playing, Game Quiet, On Air mode)
-   * **🌙 Display** (brightness, bedtime, name, birthday, touch gestures, units)
-   * **☁ Connect** (pairing, Wi-Fi scanner, weather, USB flasher, auto-updates)
+5. **Clean, Decluttered Cozy Dashboard:**
+   * **3 Everyday Tabs:** **💬 Notes** (bubbles, reminders, countdowns, nudges), **🍄 Buddies** (Wi-Fi playdates, treats & waves), and **⏱ Focus** (Pomodoro timer, Now Playing, Game Quiet, On Air).
+   * **✨ Customize Buddy Popup:** Click right below the live preview to pick your Buddy, Theme, Hat, Saved Outfits, and Time/Mood Previews.
+   * **⚙ Settings Popup:** Top-bar gear menu for Brightness, Bedtime, Pet Name, Birthday, Gestures, Beeper & Accelerometer Mods, Wi-Fi, Weather, and Windows App preferences.
 6. **Sit Back & Enjoy Auto-Updates!**
    * With **Auto-Update App & Cube from GitHub** turned on, your app and paired cube quietly keep themselves up to date whenever you're not busy!
 
@@ -72,7 +71,8 @@
 
 Making your own cute project on an **NM-TV-1.54 (`TV-MINER v1.0`)** mini bitcoin lottery miner?  
 Check out our full [**Hardware & PCB Guide (`docs/HARDWARE.md`)**](docs/HARDWARE.md), with:
-* Annotated high-res front & back **PCB photos** showing the `BOOT` pads, `RST` button, `CH340C`, and `TC -> R12 -> GPIO 32 (T9)` capacitive touch trace
+* Annotated high-res front & back **PCB photos** showing the `BOOT` pads, `RST` button, `CH340C`, `TC -> R12 -> GPIO 32 (T9)` capacitive touch trace, and verified 38-pin **`SparkleIOT XH-32S` (`FCC ID: 2BCLR-XH32S`)** pinout & datasheet errata
+* Step-by-step annotated soldering diagrams for adding an optional **`YMD-12095` Buzzer (`GPIO 25`)** & **`MPU-6050` Accelerometer (`SDA 27 / SCL 22`)** with **2 separate firmware options** (`Standard` vs `Beeper + MPU-6050 Mod`)
 * Verified **`TFT_eSPI`** pinout (including the important `TFT_RGB_ORDER=TFT_BGR` fix and `GPIO 21` active-LOW LCD power rail!)
 * Our fix for the upstream `arduino-esp32 4.0.0` `touchRead(32)` bug using native ESP-IDF `driver/touch_sens.h`
 * How Sprout runs **100% flicker-free 240x240 animations in 22.5 KB RAM** (no PSRAM!) with plenty of heap left over
@@ -91,8 +91,8 @@ python -m venv .venv
 # 2. Build firmware + PyInstaller app bundle + NSIS SproutSetup.exe installer + install silently
 .\scripts\build_release.ps1 -Install
 
-# 3. Publish a new GitHub Release (uses +0.0.1 patch versions by default, uploads SproutSetup.exe + firmware bins)
-.\scripts\publish_release.ps1 -Version "1.3.2" -Notes "Add Blueberry Mist theme, German Shepherd buddy with Doghouse & Fetch, Sprout Fairy Ring, 4 new hats, and Hug/Sparkles/Boop buddy socials!"
+# 3. Publish a new GitHub Release (uploads SproutSetup.exe + Standard & Sensors Mod firmware bins)
+.\scripts\publish_release.ps1 -Version "1.4.0" -Notes "v1.4.0: Decluttered UI with Customize Buddy & Settings popups, redesigned Sitting Fluffy Dog, new Calico Kitty buddy + Yarn Cottage, stronger species-specific beeper voices + 1-click Silence, guided 3-step animated Accelerometer Calibration, and 4 interactive motion toys!"
 ```
 
 ---

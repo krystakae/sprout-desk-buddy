@@ -35,16 +35,18 @@
           <span class="conn-dot"></span>
           <span id="connLabel">Searching for Sprout...</span>
         </div>
+        <button id="btnTopMute" class="icon-btn mute-btn hidden" title="Silence / Unmute cube beeper">🔔</button>
         <button id="btnTopUpdate" class="btn btn-secondary top-update-btn" title="Check for app &amp; cube firmware updates">⬇ Update</button>
+        <button id="btnOpenSettings" class="btn btn-secondary" title="Open Display, Hardware Mods, Wi-Fi &amp; App Settings">⚙ Settings</button>
         <button id="btnReconnect" class="icon-btn" title="Reconnect to cube">↻</button>
         <button id="btnUiTheme" class="icon-btn" title="Switch Light / Dark mode">☀</button>
       </div>
     </header>
 
-    <!-- Cozy Update & Firmware Drawer (auto-shown when updates exist or when Update is clicked) -->
+    <!-- Cozy Update & Firmware Drawer -->
     <div id="updateBanner" class="update-banner hidden">
       <div class="update-banner-info">
-        <span id="updateBannerText">App v1.3.2 · Cube offline</span>
+        <span id="updateBannerText">App v1.4.0 · Cube offline</span>
         <div id="updateStatusMsg" class="update-status-msg"></div>
       </div>
       <div class="btn-group">
@@ -55,7 +57,7 @@
       </div>
     </div>
 
-    <!-- Pair Your Sprout Cube Banner (shown when unpaired or pairing was reset) -->
+    <!-- Pair Your Sprout Cube Banner -->
     <div id="pairingBanner" class="pair-banner hidden">
       <div class="pair-banner-head">
         <div>
@@ -81,9 +83,9 @@
       </div>
     </div>
 
-    <!-- Main 2-Column Dashboard -->
+    <!-- Main 2-Column Clean Dashboard -->
     <main class="dashboard">
-      <!-- Left Column: Live Cube Preview + Quick Controls -->
+      <!-- Left Column: Live Cube Preview + Quick Actions + Customize Launcher -->
       <section class="left-col">
         <div class="card preview-card">
           <div class="preview-header">
@@ -105,6 +107,12 @@
             <button id="btnToggleMode" class="btn btn-secondary">🕒 Clock View</button>
             <button id="btnToggleSleep" class="btn btn-secondary">🌙 Tuck In</button>
           </div>
+
+          <div id="quickSoundRow" class="quick-sound-row hidden">
+            <button id="btnSing" class="btn btn-secondary">🎵 Sing / Chirp</button>
+            <button id="btnQuickMute" class="btn btn-secondary">🔔 Sound On</button>
+          </div>
+
           <div id="viewPills" class="view-pills">
             <button class="pill-btn active" data-view="pet">🍄 Pet</button>
             <button class="pill-btn" data-view="clock">🕒 Clock</button>
@@ -112,119 +120,31 @@
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-title-row">
-            <span class="card-title">Desk Buddy Character</span>
+        <!-- Compact Customize Buddy Launcher (opens clean closable Wardrobe & Preview popup) -->
+        <button id="btnOpenCustomize" type="button" class="customize-launcher">
+          <div class="customize-launcher-left">
+            <span class="customize-launcher-icon">✨</span>
+            <div class="customize-launcher-text">
+              <strong>Customize Buddy &amp; Preview</strong>
+              <span id="customizeSummary" class="helper" style="margin:0;">🍄 Sprout · Classic Red · Seasonal</span>
+            </div>
           </div>
-          <div id="charGrid" class="pill-grid">
-            <button class="pill-btn active" data-char="sprout">🍄 Sprout</button>
-            <button class="pill-btn" data-char="bunny">🐰 Bunny</button>
-            <button class="pill-btn" data-char="raccoon">🦝 Raccoon</button>
-            <button class="pill-btn" data-char="shepherd">🐕 Shepherd</button>
-          </div>
+          <span class="customize-launcher-arrow">Open ▸</span>
+        </button>
 
-          <div class="divider"></div>
-
-          <div class="card-title-row">
-            <span class="card-title">Cottagecore Color Theme</span>
-          </div>
-          <div id="themeGrid" class="theme-grid">
-            <button class="theme-chip active" data-theme="classic">
-              <span class="swatch" style="background:#e05c56"></span>Classic Red
-            </button>
-            <button class="theme-chip" data-theme="sakura">
-              <span class="swatch" style="background:#f292ae"></span>Sakura Pink
-            </button>
-            <button class="theme-chip" data-theme="sage">
-              <span class="swatch" style="background:#7eae7a"></span>Sage Moss
-            </button>
-            <button class="theme-chip" data-theme="autumn">
-              <span class="swatch" style="background:#e48a42"></span>Autumn Amber
-            </button>
-            <button class="theme-chip" data-theme="lavender">
-              <span class="swatch" style="background:#ac8ade"></span>Lavender Mist
-            </button>
-            <button class="theme-chip" data-theme="blueberry">
-              <span class="swatch" style="background:#709ce2"></span>Blueberry Mist
-            </button>
-          </div>
-
-          <div class="divider"></div>
-
-          <div class="card-title-row">
-            <span class="card-title">Cute Hats &amp; Accessories</span>
-          </div>
-          <div id="accGrid" class="pill-grid">
-            <button class="pill-btn active" data-acc="seasonal">🍂 Seasonal</button>
-            <button class="pill-btn" data-acc="daily">🎲 Daily Surprise</button>
-            <button class="pill-btn" data-acc="none">None</button>
-            <button class="pill-btn" data-acc="flower">🌸 Flower Crown</button>
-            <button class="pill-btn" data-acc="witch">🧙 Witch Hat</button>
-            <button class="pill-btn" data-acc="bow">🎀 Bow</button>
-            <button class="pill-btn" data-acc="beanie">🧶 Winter Beanie</button>
-            <button class="pill-btn" data-acc="leaf">🌱 Tiny Leaf</button>
-            <button class="pill-btn" data-acc="frog">🐸 Frog Friend</button>
-            <button class="pill-btn" data-acc="beret">🎨 Beret</button>
-            <button class="pill-btn" data-acc="halo">😇 Halo</button>
-            <button class="pill-btn" data-acc="cowboy">🤠 Cowboy Hat</button>
-            <button class="pill-btn" data-acc="crown" id="btnAccCrown" title="Unlocks at 100 pats (Friendship Lv.3)">👑 Crown</button>
-          </div>
-
-          <div class="divider"></div>
-
-          <div class="card-title-row">
-            <span class="card-title">Saved Outfits</span>
-          </div>
-          <div class="form-row">
-            <input id="inpOutfitName" type="text" maxlength="20" placeholder="e.g., Cozy Rainy" />
-            <button id="btnSaveOutfit" class="btn btn-secondary" style="flex-shrink:0;">+ Save</button>
-          </div>
-          <div id="outfitList" class="outfit-list"></div>
-
-          <div class="divider"></div>
-
-          <div class="card-title-row">
-            <span class="card-title">Time-of-Day Preview</span>
-          </div>
-          <div id="timeGrid" class="pill-grid">
-            <button class="pill-btn active" data-time="auto">✨ Real Time</button>
-            <button class="pill-btn" data-time="morning">🌅 Morning</button>
-            <button class="pill-btn" data-time="day">☀ Daytime</button>
-            <button class="pill-btn" data-time="sunset">🌇 Sunset</button>
-            <button class="pill-btn" data-time="night">🌙 Night</button>
-          </div>
-
-          <div class="divider"></div>
-
-          <div class="card-title-row">
-            <span class="card-title">Mood &amp; Weather Preview</span>
-          </div>
-          <div id="moodGrid" class="pill-grid">
-            <button class="pill-btn active" data-mood="auto">✨ Auto Live</button>
-            <button class="pill-btn" data-mood="cozy">🌿 Cozy</button>
-            <button class="pill-btn" data-mood="happy">💖 Happy</button>
-            <button class="pill-btn" data-mood="dancing">🎵 Dance</button>
-            <button class="pill-btn" data-mood="on_air">🎙 On Air</button>
-            <button class="pill-btn" data-mood="sunny">😎 Sunny</button>
-            <button class="pill-btn" data-mood="rainy">☔ Rainy</button>
-            <button class="pill-btn" data-mood="stormy">⚡ Storm</button>
-            <button class="pill-btn" data-mood="tornado">🌪 Tornado</button>
-            <button class="pill-btn" data-mood="windy">💨 Windy</button>
-            <button class="pill-btn" data-mood="chilly">🧣 Chilly</button>
-            <button class="pill-btn" data-mood="snowy">❄ Snowy</button>
-            <button class="pill-btn" data-mood="sleepy">💤 Sleepy</button>
-          </div>
+        <!-- Compact Quick Links to Hardware Mods / Settings -->
+        <div class="quick-shortcuts">
+          <button id="btnShortcutMods" type="button" class="shortcut-chip">🔔 Beeper &amp; Motion</button>
+          <button id="btnShortcutConnect" type="button" class="shortcut-chip">☁ Wi-Fi &amp; Weather</button>
         </div>
       </section>
 
-      <!-- Right Column: 5 Clean Tabbed Panels -->
+      <!-- Right Column: 3 Clean Everyday Tabs -->
       <section class="right-col">
-        <div class="tabs tabs-5">
+        <div class="tabs tabs-3">
           <button class="tab-btn active" data-tab="notes">💬 Notes</button>
           <button class="tab-btn" data-tab="buddies">🍄 Buddies</button>
           <button class="tab-btn" data-tab="focus">⏱ Focus</button>
-          <button class="tab-btn" data-tab="display">🌙 Display</button>
-          <button class="tab-btn" data-tab="connect">☁ Connect</button>
         </div>
 
         <!-- TAB 1: Notes, Scheduled Daily Reminders & Nudges -->
@@ -336,7 +256,7 @@
             <div class="pref-row">
               <div>
                 <strong>Allow Visits from Neighbors</strong>
-                <p class="helper">Let other Sprouts on your Wi-Fi visit or send berries and waves.</p>
+                <p class="helper">Let other Sprouts on your Wi-Fi visit or send treats and waves.</p>
               </div>
               <label class="switch">
                 <input type="checkbox" id="chkVisitsEnabled" checked />
@@ -374,7 +294,7 @@
               <span class="card-title">Cozy Focus / Pomodoro Buddy</span>
               <span id="timerStatusPill" class="pill-stat">Idle</span>
             </div>
-            <p class="helper">Sprout puts on tiny wire-rimmed reading glasses while you focus and celebrates with confetti &amp; hearts at 0:00!</p>
+            <p class="helper">Your buddy puts on tiny reading glasses while you focus and celebrates with confetti, hearts, and a victory fanfare at 0:00!</p>
 
             <div class="timer-display">
               <div id="timerClock" class="timer-clock">25:00</div>
@@ -409,7 +329,7 @@
                 <span class="slider-switch"></span>
               </label>
             </div>
-            <p class="helper">Automatically displays the song &amp; artist playing in Spotify, YouTube, or Apple Music on Sprout's Cozy Clock screen.</p>
+            <p class="helper">Automatically displays the song &amp; artist playing in Spotify, YouTube, or Apple Music on Cozy Clock view.</p>
             <div class="now-playing-box">
               <span class="np-note">♪</span>
               <div>
@@ -427,7 +347,7 @@
                 <span class="slider-switch"></span>
               </label>
             </div>
-            <p class="helper">Pauses hydration/stretch nudges &amp; non-urgent notifications while gaming fullscreen, and shows what you are playing on Clock view.</p>
+            <p class="helper">Pauses nudges &amp; beeps while gaming fullscreen, and shows what you are playing on Clock view.</p>
             <div class="now-playing-box">
               <span class="np-note">🎮</span>
               <div>
@@ -445,7 +365,7 @@
                 <span class="slider-switch"></span>
               </label>
             </div>
-            <p class="helper">Automatically detects when your mic or webcam is active in Discord, Zoom, Teams, Slack, or Webex and puts a headset &amp; live badge on Sprout.</p>
+            <p class="helper">Automatically detects when your mic or webcam is active in Discord, Zoom, Teams, Slack, or Webex and puts a headset &amp; live badge on your buddy.</p>
             <div class="now-playing-box">
               <span class="np-note">🎙</span>
               <div>
@@ -454,19 +374,159 @@
               </div>
             </div>
           </div>
+        </div>
+      </section>
+    </main>
+  </div>
 
-          <div class="card info-card">
-            <span class="card-title">Top Button Cheat Sheet</span>
-            <ul class="gesture-list">
-              <li><strong>Single tap:</strong> Pet Sprout (hearts &amp; happy bounce, or sleepy blush if tucked in)</li>
-              <li><strong>Double tap:</strong> <span id="cheatDoubleTap">Cycle Pet / Clock / Potions</span></li>
-              <li><strong>Long press:</strong> <span id="cheatLongPress">Tuck Sprout into / wake from the mossy log home</span></li>
-            </ul>
+  <!-- POPUP MODAL 1: Customize Buddy (Wardrobe + Preview) -->
+  <div id="customizeModal" class="sheet-modal hidden" role="dialog" aria-modal="true" aria-label="Customize Buddy">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <div>
+          <strong class="sheet-title">✨ Customize Buddy</strong>
+          <div class="sheet-tabs" id="customizeModalTabs">
+            <button type="button" class="sheet-tab active" data-ctab="wardrobe">🎨 Wardrobe &amp; Outfits</button>
+            <button type="button" class="sheet-tab" data-ctab="preview">🌦 Time &amp; Mood Preview</button>
           </div>
         </div>
+        <button id="btnCloseCustomize" class="icon-btn" title="Close">✕</button>
+      </div>
 
-        <!-- TAB 3: Display & Daily Rhythm -->
-        <div id="tab-display" class="tab-panel">
+      <div class="sheet-body">
+        <div id="ctab-wardrobe" class="sheet-panel active">
+          <div class="card-title-row">
+            <span class="card-title">Desk Buddy Character</span>
+          </div>
+          <div id="charGrid" class="pill-grid">
+            <button class="pill-btn active" data-char="sprout">🍄 Sprout</button>
+            <button class="pill-btn" data-char="bunny">🐰 Bunny</button>
+            <button class="pill-btn" data-char="raccoon">🦝 Raccoon</button>
+            <button class="pill-btn" data-char="dog">🐶 Dog</button>
+            <button class="pill-btn" data-char="kitty">🐱 Kitty</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="card-title-row">
+            <span class="card-title">Cottagecore Color Theme</span>
+          </div>
+          <div id="themeGrid" class="theme-grid">
+            <button class="theme-chip active" data-theme="classic">
+              <span class="swatch" style="background:#e05c56"></span>Classic Red
+            </button>
+            <button class="theme-chip" data-theme="sakura">
+              <span class="swatch" style="background:#f292ae"></span>Sakura Pink
+            </button>
+            <button class="theme-chip" data-theme="sage">
+              <span class="swatch" style="background:#7eae7a"></span>Sage Moss
+            </button>
+            <button class="theme-chip" data-theme="autumn">
+              <span class="swatch" style="background:#e48a42"></span>Autumn Amber
+            </button>
+            <button class="theme-chip" data-theme="lavender">
+              <span class="swatch" style="background:#ac8ade"></span>Lavender Mist
+            </button>
+            <button class="theme-chip" data-theme="blueberry">
+              <span class="swatch" style="background:#709ce2"></span>Blueberry Mist
+            </button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="card-title-row">
+            <span class="card-title">Cute Hats &amp; Accessories</span>
+          </div>
+          <div id="accGrid" class="pill-grid">
+            <button class="pill-btn active" data-acc="seasonal">🍂 Seasonal</button>
+            <button class="pill-btn" data-acc="daily">🎲 Daily Surprise</button>
+            <button class="pill-btn" data-acc="none">None</button>
+            <button class="pill-btn" data-acc="flower">🌸 Flower Crown</button>
+            <button class="pill-btn" data-acc="witch">🧙 Witch Hat</button>
+            <button class="pill-btn" data-acc="bow">🎀 Bow</button>
+            <button class="pill-btn" data-acc="beanie">🧶 Winter Beanie</button>
+            <button class="pill-btn" data-acc="leaf">🌱 Tiny Leaf</button>
+            <button class="pill-btn" data-acc="frog">🐸 Frog Friend</button>
+            <button class="pill-btn" data-acc="beret">🎨 Beret</button>
+            <button class="pill-btn" data-acc="halo">😇 Halo</button>
+            <button class="pill-btn" data-acc="cowboy">🤠 Cowboy Hat</button>
+            <button class="pill-btn" data-acc="crown" id="btnAccCrown" title="Unlocks at 100 pats (Friendship Lv.3)">👑 Crown</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="card-title-row">
+            <span class="card-title">Saved Outfits</span>
+          </div>
+          <div class="form-row">
+            <input id="inpOutfitName" type="text" maxlength="20" placeholder="e.g., Cozy Rainy" />
+            <button id="btnSaveOutfit" class="btn btn-secondary" style="flex-shrink:0;">+ Save</button>
+          </div>
+          <div id="outfitList" class="outfit-list"></div>
+        </div>
+
+        <div id="ctab-preview" class="sheet-panel">
+          <div class="card-title-row">
+            <span class="card-title">Time-of-Day Preview</span>
+          </div>
+          <p class="helper">Preview any sky lighting right on your cube, or pick Real Time to match your clock.</p>
+          <div id="timeGrid" class="pill-grid">
+            <button class="pill-btn active" data-time="auto">✨ Real Time</button>
+            <button class="pill-btn" data-time="morning">🌅 Morning</button>
+            <button class="pill-btn" data-time="day">☀ Daytime</button>
+            <button class="pill-btn" data-time="sunset">🌇 Sunset</button>
+            <button class="pill-btn" data-time="night">🌙 Night</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="card-title-row">
+            <span class="card-title">Mood &amp; Weather Preview</span>
+          </div>
+          <p class="helper">Try out weather props, happy dance, On Air headset, or severe storm animations anytime!</p>
+          <div id="moodGrid" class="pill-grid">
+            <button class="pill-btn active" data-mood="auto">✨ Auto Live</button>
+            <button class="pill-btn" data-mood="cozy">🌿 Cozy</button>
+            <button class="pill-btn" data-mood="happy">💖 Happy</button>
+            <button class="pill-btn" data-mood="dancing">🎵 Dance</button>
+            <button class="pill-btn" data-mood="on_air">🎙 On Air</button>
+            <button class="pill-btn" data-mood="sunny">😎 Sunny</button>
+            <button class="pill-btn" data-mood="rainy">☔ Rainy</button>
+            <button class="pill-btn" data-mood="stormy">⚡ Storm</button>
+            <button class="pill-btn" data-mood="tornado">🌪 Tornado</button>
+            <button class="pill-btn" data-mood="windy">💨 Windy</button>
+            <button class="pill-btn" data-mood="chilly">🧣 Chilly</button>
+            <button class="pill-btn" data-mood="snowy">❄ Snowy</button>
+            <button class="pill-btn" data-mood="sleepy">💤 Sleepy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sheet-footer">
+        <button id="btnDoneCustomize" class="btn btn-primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- POPUP MODAL 2: Settings (Display, Hardware Mods, Connect & Weather, Windows App) -->
+  <div id="settingsModal" class="sheet-modal hidden" role="dialog" aria-modal="true" aria-label="Settings">
+    <div class="sheet-card sheet-card-wide">
+      <div class="sheet-header">
+        <div>
+          <strong class="sheet-title">⚙ Sprout Settings</strong>
+          <div class="sheet-tabs" id="settingsModalTabs">
+            <button type="button" class="sheet-tab active" data-stab="display">🌙 Display &amp; Pet</button>
+            <button type="button" class="sheet-tab" data-stab="hardware">🔔 Beeper &amp; Motion</button>
+            <button type="button" class="sheet-tab" data-stab="connect">☁ Wi-Fi &amp; Weather</button>
+            <button type="button" class="sheet-tab" data-stab="app">💻 Windows App</button>
+          </div>
+        </div>
+        <button id="btnCloseSettings" class="icon-btn" title="Close">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <!-- SETTINGS SECTION 1: Display & Pet -->
+        <div id="stab-display" class="sheet-panel active">
           <div class="card">
             <span class="card-title">Screen Brightness</span>
             <div class="slider-row">
@@ -487,13 +547,13 @@
 
           <div class="card">
             <div class="card-title-row">
-              <span class="card-title">Log-Home Wake &amp; Sleep Schedule</span>
+              <span class="card-title">Cozy Home Wake &amp; Sleep Schedule</span>
               <label class="switch">
                 <input type="checkbox" id="chkAutoSleep" checked />
                 <span class="slider-switch"></span>
               </label>
             </div>
-            <p class="helper">Sprout automatically wakes up and tucks into the mossy log home with night dimming.</p>
+            <p class="helper">Automatically wakes up and tucks your buddy into their cozy home with night dimming.</p>
             <div class="form-grid-2">
               <label class="field">
                 <span>Wake Up Time</span>
@@ -509,7 +569,7 @@
 
           <div class="card">
             <span class="card-title">Custom Pet Name &amp; Birthday Magic</span>
-            <p class="helper">Rename Sprout right on the cube, and set a birthday for a surprise party hat &amp; cake slice!</p>
+            <p class="helper">Rename your buddy on the cube, and set a birthday for a surprise party hat, cake slice &amp; birthday chime!</p>
             <div class="form-row">
               <input id="inpPetName" type="text" maxlength="18" placeholder="Sprout" />
               <button id="btnSavePetName" class="btn btn-primary" style="flex-shrink:0;">Rename</button>
@@ -533,32 +593,6 @@
               <input id="inpBdayDay" class="input-short" type="number" min="1" max="31" placeholder="Day" disabled />
               <button id="btnSaveBirthday" class="btn btn-secondary">Save</button>
             </div>
-          </div>
-
-          <div class="card">
-            <span class="card-title">Top-Button Gesture Customization</span>
-            <p class="helper">Choose what double-tapping or long-pressing the top touch pad does.</p>
-            <div class="form-grid-2">
-              <label class="field">
-                <span>Double-Tap Action</span>
-                <select id="selDoubleTap">
-                  <option value="0">Cycle Pet / Clock / Potions</option>
-                  <option value="1">Toggle Pet / Clock</option>
-                  <option value="2">Start / Stop 25m Focus</option>
-                  <option value="3">Extra Head Pat</option>
-                  <option value="4">Visit a Nearby Sprout</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>Long-Press Action</span>
-                <select id="selLongPress">
-                  <option value="0">Tuck In / Wake Up</option>
-                  <option value="1">Start / Stop 25m Focus</option>
-                  <option value="2">Toggle PC Potions View</option>
-                </select>
-              </label>
-            </div>
-            <button id="btnSaveGestures" class="btn btn-secondary" style="margin-top:10px;">Save Gestures</button>
           </div>
 
           <div class="card">
@@ -589,10 +623,202 @@
               </div>
             </div>
           </div>
+
+          <div class="card">
+            <span class="card-title">Top-Button Gesture Customization</span>
+            <p class="helper">Single tap pets your buddy. Choose what double-tap and long-press do:</p>
+            <div class="form-grid-2">
+              <label class="field">
+                <span>Double-Tap Action</span>
+                <select id="selDoubleTap">
+                  <option value="0">Cycle Pet / Clock / Potions</option>
+                  <option value="1">Toggle Pet / Clock</option>
+                  <option value="2">Start / Stop 25m Focus</option>
+                  <option value="3">Extra Head Pat</option>
+                  <option value="4">Visit a Nearby Sprout</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Long-Press Action</span>
+                <select id="selLongPress">
+                  <option value="0">Tuck In / Wake Up</option>
+                  <option value="1">Start / Stop 25m Focus</option>
+                  <option value="2">Toggle PC Potions View</option>
+                </select>
+              </label>
+            </div>
+            <div class="btn-group" style="margin-top:10px;">
+              <button id="btnSaveGestures" class="btn btn-secondary">Save Gestures</button>
+            </div>
+            <ul class="gesture-list" style="margin-top:10px;">
+              <li><strong>Single tap:</strong> Pet buddy (hearts, happy hop &amp; cute voice chirp!)</li>
+              <li><strong>Double tap:</strong> <span id="cheatDoubleTap">Cycle Pet / Clock / Potions</span></li>
+              <li><strong>Long press:</strong> <span id="cheatLongPress">Tuck buddy into / wake from cozy home</span></li>
+            </ul>
+          </div>
         </div>
 
-        <!-- TAB 5: Pairing, Wi-Fi, Weather, Forecast & Wireless OTA -->
-        <div id="tab-connect" class="tab-panel">
+        <!-- SETTINGS SECTION 2: Hardware Mods (Beeper & MPU-6050) -->
+        <div id="stab-hardware" class="sheet-panel">
+          <div id="sensorsStockNotice" class="card">
+            <div class="card-title-row">
+              <span class="card-title">Maker Hardware Mods (Beeper &amp; MPU-6050)</span>
+              <span id="sensorsBuildBadge" class="pill-stat">Standard Firmware</span>
+            </div>
+            <p class="helper" style="margin-bottom:0;">
+              Running unmodified stock firmware (no Beeper or MPU-6050 pins active). Soldered a buzzer or accelerometer? Switch <strong>Firmware Option</strong> to <strong>Beeper + MPU-6050 Mod</strong> in the <strong>☁ Wi-Fi &amp; Weather</strong> tab and click <strong>⚡ Update Cube</strong>!
+            </p>
+          </div>
+
+          <div id="sensorsControlsWrap" class="sensors-wrap hidden">
+            <div class="card">
+              <div class="card-title-row">
+                <span class="card-title">Cozy Kawaii Beeper &amp; Voices (GPIO 25)</span>
+                <span id="buzzerStateBadge" class="pill-stat">Cozy</span>
+              </div>
+              <p class="helper">Warm mid-range pitch-gliding voices (Dog arf-yip, Kitty purr-mew, Bunny boing-hops, Raccoon chitter, Sprout boops) plus soft rounded melodies.</p>
+              <div class="wifi-radio-row" style="margin-top:0;">
+                <span class="field-sub">Volume &amp; Softness</span>
+                <div id="buzzerStyleGroup" class="segmented wifi-tx-segmented">
+                  <button data-bzstyle="gentle">🤫 Whisper</button>
+                  <button data-bzstyle="cozy" class="active">🌿 Cozy</button>
+                  <button data-bzstyle="cheerful">✨ Bright</button>
+                </div>
+              </div>
+              <div class="pref-row" style="margin-top:10px;">
+                <div>
+                  <strong>Silence Beeper Right Now</strong>
+                  <p class="helper">Instant 1-click mute (also in the top bar, quick actions &amp; Windows tray menu).</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkBuzzerMuted" />
+                  <span class="slider-switch"></span>
+                </label>
+              </div>
+              <div class="pref-row">
+                <div>
+                  <strong>Top-of-the-Hour Retro Watch Pip</strong>
+                  <p class="helper">Soft twin bell-bloop at :00 every hour (respects Quiet Mode &amp; Silence).</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkBuzzerHourly" />
+                  <span class="slider-switch"></span>
+                </label>
+              </div>
+              <div class="pref-row">
+                <div>
+                  <strong>Auto-Mute in Sleep, Calls &amp; Fullscreen Games</strong>
+                  <p class="helper">Stays quiet during bedtime, On Air calls, and fullscreen gaming.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkBuzzerQuiet" checked />
+                  <span class="slider-switch"></span>
+                </label>
+              </div>
+              <div class="divider"></div>
+              <span class="field-sub">Cute Soundboard (tap to play on cube!)</span>
+              <div class="btn-group" style="flex-wrap:wrap;">
+                <button class="btn btn-secondary btn-test-chirp" data-sound="pat">🐾 Buddy Voice</button>
+                <button class="btn btn-secondary btn-test-chirp" data-sound="sing">🎵 Sing Song</button>
+                <button class="btn btn-secondary btn-test-chirp" data-sound="giggle">😄 Giggle</button>
+                <button class="btn btn-secondary btn-test-chirp" data-sound="treat">🍓 Treat</button>
+                <button class="btn btn-secondary btn-test-chirp" data-sound="timer">🎉 Victory</button>
+                <button class="btn btn-secondary btn-test-chirp" data-sound="knock">🚪 Knock</button>
+                <button class="btn btn-secondary btn-test-chirp" data-sound="tumble">🤸 Tumble</button>
+                <button class="btn btn-secondary btn-test-chirp" data-sound="visit">🔔 Doorbell</button>
+                <button class="btn btn-secondary btn-test-chirp" data-sound="dizzy">💫 Dizzy</button>
+                <button class="btn btn-secondary btn-test-chirp" data-sound="sleep">🌙 Sleep</button>
+                <button class="btn btn-secondary btn-test-chirp" data-sound="wake">☀ Wake</button>
+                <button class="btn btn-secondary btn-test-chirp" data-sound="hourly">⌚ Hour Pip</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title-row">
+                <span class="card-title">MPU-6050 Accelerometer &amp; Motion (SDA 27 / SCL 22)</span>
+                <span id="imuStateBadge" class="pill-stat">Checking...</span>
+              </div>
+              <p class="helper">Tilt to roll a meadow toy, balance &amp; tumble, slosh PC Potions, shake for a snowglobe swirl, tap the desk for a curious peek, or flip face-down to nap!</p>
+              <div class="form-row space-between" style="margin-bottom:10px;">
+                <span id="imuLiveReadout" class="helper" style="margin:0;">Run the 3-step guide once so the cube knows up, left, and forward.</span>
+                <button id="btnCalibrateImu" class="btn btn-primary" style="flex-shrink:0;">🧭 Calibrate Accelerometer</button>
+              </div>
+              <div class="pref-row">
+                <div>
+                  <strong>Enable Tilt, Balance &amp; Potion Slosh</strong>
+                  <p class="helper">Buddy glances, leans, tumbles on steep tilts, and sloshes PC Potion bottles.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkImuEnabled" checked />
+                  <span class="slider-switch"></span>
+                </label>
+              </div>
+              <div class="pref-row">
+                <div>
+                  <strong>Rolling Meadow Toy</strong>
+                  <p class="helper">Tilt past ~22 deg to roll a berry, carrot, cookie, tennis ball, or yarn ball to chase.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkImuRollToy" checked />
+                  <span class="slider-switch"></span>
+                </label>
+              </div>
+              <div class="pref-row">
+                <div>
+                  <strong>Snowglobe / Sparkle Shake</strong>
+                  <p class="helper">Playful shake triggers a swirling snowglobe burst, dizzy stars &amp; giggles.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkImuShake" checked />
+                  <span class="slider-switch"></span>
+                </label>
+              </div>
+              <div class="pref-row">
+                <div>
+                  <strong>Desk Knock / Side Tap Peek</strong>
+                  <p class="helper">Tap the desk or side of the cube for a curious "?" hop and knock-knock chirp.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkImuKnock" checked />
+                  <span class="slider-switch"></span>
+                </label>
+              </div>
+              <div class="pref-row">
+                <div>
+                  <strong>Flip Face-Down / Upside-Down to Nap</strong>
+                  <p class="helper">Turn the cube upside-down to tuck in, and flip back upright to wake up.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkImuFlipSleep" checked />
+                  <span class="slider-switch"></span>
+                </label>
+              </div>
+              <div class="pref-row">
+                <div>
+                  <strong>Auto-Rotate Display with Gravity</strong>
+                  <p class="helper">Automatically rotates 0 / 90 / 180 / 270 deg when turned on its side.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkImuAutoRot" />
+                  <span class="slider-switch"></span>
+                </label>
+              </div>
+              <div class="pref-row">
+                <div>
+                  <strong>Invert Left / Right Tilt Direction</strong>
+                  <p class="helper">Flip horizontal tilt if your MPU-6050 board is mounted facing the opposite side.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkImuInvert" />
+                  <span class="slider-switch"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SETTINGS SECTION 3: Wi-Fi, Weather, Pairing & Firmware -->
+        <div id="stab-connect" class="sheet-panel">
           <div class="card">
             <div class="card-title-row">
               <span class="card-title">Paired Cube &amp; Device Picker</span>
@@ -657,13 +883,23 @@
                 <button data-tx="balanced">Balanced (17 dBm)</button>
                 <button data-tx="low_noise">Low-Noise (15 dBm)</button>
               </div>
-              <p class="helper" style="margin:4px 0 0;">Try Balanced or Low-Noise if a thin USB cable causes signal drops near your router.</p>
             </div>
             <div class="divider"></div>
+            <div class="wifi-radio-row" style="margin-top:0;margin-bottom:10px;">
+              <div class="wifi-radio-head">
+                <strong style="font-size:12.5px;">Cube Firmware Option (OTA &amp; USB Flasher)</strong>
+                <span id="activeFwVariantBadge" class="pill-stat">Standard</span>
+              </div>
+              <div id="fwVariantGroup" class="segmented wifi-tx-segmented">
+                <button data-fwvar="standard" class="active">Standard (Stock Cube)</button>
+                <button data-fwvar="sensors">Beeper + MPU-6050 Mod</button>
+              </div>
+              <p class="helper" style="margin:4px 0 0;">Pick <strong>Standard</strong> for unmodified cubes, or <strong>Beeper + MPU-6050 Mod</strong> if you soldered a buzzer / accelerometer.</p>
+            </div>
             <div class="form-row space-between">
               <div>
                 <strong style="font-size:12.5px;">Wireless Firmware Update (OTA)</strong>
-                <p class="helper" style="margin:2px 0 0;">Beams the latest Sprout firmware (local or GitHub Release) over Wi-Fi.</p>
+                <p class="helper" style="margin:2px 0 0;">Beams your selected Sprout firmware option over Wi-Fi.</p>
               </div>
               <div class="btn-group" style="flex-shrink:0;">
                 <button id="btnCheckUpdates" class="btn btn-ghost">Check GitHub</button>
@@ -689,11 +925,14 @@
               <p id="flashFeedback" class="status-msg"></p>
             </details>
           </div>
+        </div>
 
+        <!-- SETTINGS SECTION 4: Windows App Preferences -->
+        <div id="stab-app" class="sheet-panel">
           <div class="card">
             <div class="card-title-row">
               <span class="card-title">Windows App Preferences</span>
-              <span id="appVersionPill" class="pill-stat">v1.3.2</span>
+              <span id="appVersionPill" class="pill-stat">v1.4.0</span>
             </div>
             <div class="pref-row">
               <div>
@@ -737,8 +976,51 @@
             </div>
           </div>
         </div>
-      </section>
-    </main>
+      </div>
+
+      <div class="sheet-footer">
+        <button id="btnDoneSettings" class="btn btn-primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- POPUP MODAL 3: Guided 3-Step Accelerometer Calibration -->
+  <div id="imuCalModal" class="cal-modal hidden" role="dialog" aria-modal="true" aria-labelledby="imuCalTitle">
+    <div class="cal-card">
+      <div class="cal-header">
+        <div>
+          <strong class="cal-heading">🧭 Calibrate Accelerometer</strong>
+          <div class="cal-steps" id="imuCalSteps">
+            <span class="cal-pill active" data-step="1">1. Flat</span>
+            <span class="cal-pill" data-step="2">2. Tilt Left</span>
+            <span class="cal-pill" data-step="3">3. Forward</span>
+            <span class="cal-pill" data-step="4">4. Test</span>
+          </div>
+        </div>
+        <button id="btnImuCalClose" class="icon-btn" title="Close">✕</button>
+      </div>
+
+      <div class="cal-stage">
+        <canvas id="imuCalCanvas" width="260" height="196"></canvas>
+      </div>
+
+      <div class="cal-copy">
+        <h3 id="imuCalTitle">Set the cube flat on your desk</h3>
+        <p id="imuCalDesc" class="helper">Place Sprout upright facing you and hold still for 1 second.</p>
+        <div class="cal-progress-wrap">
+          <div class="cal-progress-bar">
+            <div id="imuCalProgressFill" class="cal-progress-fill" style="width:0%"></div>
+          </div>
+          <span id="imuCalStatus" class="cal-status-text">Waiting for cube...</span>
+        </div>
+      </div>
+
+      <div class="cal-actions">
+        <button id="btnImuCalRestart" class="btn btn-secondary">↻ Start Over</button>
+        <button id="btnImuCalDone" class="btn btn-primary hidden">✓ Done</button>
+        <button id="btnImuCalCancel" class="btn btn-ghost">Cancel</button>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>

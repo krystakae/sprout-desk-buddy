@@ -17,7 +17,7 @@ import serial.tools.list_ports
 
 log = logging.getLogger("sprout.updater")
 
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.4.0"
 GITHUB_REPO = "krystakae/sprout-desk-buddy"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -66,6 +66,8 @@ def check_latest_release() -> dict[str, Any]:
         standalone_exe_url = ""
         fw_ota_url = ""
         fw_merged_url = ""
+        fw_sensors_ota_url = ""
+        fw_sensors_merged_url = ""
         for a in assets:
             name = str(a.get("name") or "").lower()
             url = str(a.get("browser_download_url") or "")
@@ -76,10 +78,17 @@ def check_latest_release() -> dict[str, Any]:
                     installer_size = size
                 elif not standalone_exe_url:
                     standalone_exe_url = url
-            elif "merged" in name and name.endswith(".bin"):
-                fw_merged_url = url
             elif name.endswith(".bin"):
-                fw_ota_url = url
+                is_sensors = "sensor" in name
+                is_merged = "merged" in name
+                if is_sensors and is_merged:
+                    fw_sensors_merged_url = url
+                elif is_sensors:
+                    fw_sensors_ota_url = url
+                elif is_merged:
+                    fw_merged_url = url
+                else:
+                    fw_ota_url = url
 
         exe_url = installer_url or standalone_exe_url
         update_avail = parse_version(latest_ver) > parse_version(APP_VERSION)
@@ -96,6 +105,8 @@ def check_latest_release() -> dict[str, Any]:
             "exe_url": exe_url,
             "fw_ota_url": fw_ota_url,
             "fw_merged_url": fw_merged_url,
+            "fw_sensors_ota_url": fw_sensors_ota_url,
+            "fw_sensors_merged_url": fw_sensors_merged_url,
             "is_installed_exe": bool(getattr(sys, "frozen", False)),
         }
     except Exception as exc:

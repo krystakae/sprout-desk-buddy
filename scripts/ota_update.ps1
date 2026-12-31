@@ -1,16 +1,19 @@
-# Wireless OTA Firmware Update for Sprout (no cables or opening the cube!)
+# Wireless OTA Firmware Update for Sprout (pass -Sensors for Beeper + MPU-6050 Mod build)
 param(
     [string]$HostName = "sprout.local",
     [string]$Token = "",
+    [switch]$Sensors,
     [switch]$BuildFirst
 )
 $ErrorActionPreference = "Stop"
 $projDir = Split-Path -Parent $PSScriptRoot
+$targetEnv = if ($Sensors) { "nmtv154_sensors" } else { "nmtv154" }
 if ($BuildFirst) {
-    $pio = Join-Path $projDir ".venv\Scripts\pio.exe"
-    & $pio run -d (Join-Path $projDir "firmware") -e nmtv154
+    $globalPio = Join-Path $env:USERPROFILE ".platformio\penv\Scripts\pio.exe"
+    $pio = if (Test-Path $globalPio) { $globalPio } else { Join-Path $projDir ".venv\Scripts\pio.exe" }
+    & $pio run -d (Join-Path $projDir "firmware") -e $targetEnv
 }
-$bin = Join-Path $projDir "firmware\.pio\build\nmtv154\firmware.bin"
+$bin = Join-Path $projDir "firmware\.pio\build\$targetEnv\firmware.bin"
 if (-not (Test-Path $bin)) { throw "firmware.bin not found at $bin" }
 
 Write-Output "Uploading $bin wirelessly to http://$HostName/api/ota ..."

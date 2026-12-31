@@ -64,6 +64,8 @@ try {
         (Join-Path $distDir "SproutSetup.exe") `
         (Join-Path $distDir "sprout-firmware.bin") `
         (Join-Path $distDir "sprout-firmware-merged.bin") `
+        (Join-Path $distDir "sprout-firmware-sensors.bin") `
+        (Join-Path $distDir "sprout-firmware-sensors-merged.bin") `
         --title "Sprout $tag" `
         --notes-file $notesFile `
         --latest

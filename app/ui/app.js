@@ -174,16 +174,33 @@ const RACCOON_COATS = {
   blueberry: { furMain: [152, 168, 194], furShadow: [112, 128, 158], belly: [234, 240, 248], accentDark: [48, 58, 84],    earInner: [224, 174, 196] },
 };
 
-const SHEPHERD_COATS = {
-  classic:   { furMain: [218, 168, 104], furShadow: [176, 128, 72],  belly: [248, 224, 184], accentDark: [54, 42, 36],    earInner: [226, 166, 154] },
-  sakura:    { furMain: [234, 186, 162], furShadow: [196, 144, 124], belly: [254, 236, 224], accentDark: [72, 48, 56],    earInner: [246, 164, 186] },
-  sage:      { furMain: [196, 168, 118], furShadow: [156, 132, 86],  belly: [242, 232, 198], accentDark: [52, 54, 42],    earInner: [222, 174, 158] },
-  autumn:    { furMain: [216, 138, 76],  furShadow: [172, 98, 48],   belly: [248, 218, 178], accentDark: [58, 36, 28],    earInner: [232, 154, 134] },
-  lavender:  { furMain: [196, 184, 212], furShadow: [156, 142, 176], belly: [244, 238, 252], accentDark: [52, 44, 72],    earInner: [228, 168, 206] },
-  blueberry: { furMain: [188, 202, 224], furShadow: [144, 162, 192], belly: [242, 246, 255], accentDark: [42, 52, 74],    earInner: [228, 168, 186] },
+const DOG_COATS = {
+  classic:   { furMain: [220, 168, 104], furShadow: [180, 126, 70],  belly: [250, 236, 210], accentDark: [78, 56, 44],    earInner: [236, 162, 154] },
+  sakura:    { furMain: [236, 188, 166], furShadow: [198, 148, 128], belly: [254, 240, 230], accentDark: [88, 58, 66],    earInner: [246, 164, 186] },
+  sage:      { furMain: [202, 174, 122], furShadow: [162, 136, 88],  belly: [246, 238, 206], accentDark: [64, 62, 48],    earInner: [228, 174, 158] },
+  autumn:    { furMain: [222, 144, 82],  furShadow: [178, 104, 52],  belly: [252, 226, 188], accentDark: [74, 46, 34],    earInner: [236, 158, 138] },
+  lavender:  { furMain: [202, 190, 218], furShadow: [162, 148, 182], belly: [246, 242, 254], accentDark: [66, 56, 86],    earInner: [232, 170, 208] },
+  blueberry: { furMain: [194, 208, 228], furShadow: [150, 168, 196], belly: [244, 248, 255], accentDark: [52, 64, 88],    earInner: [232, 170, 188] },
 };
 
-const CHAR_EMOJI = { sprout: "🍄", bunny: "🐰", raccoon: "🦝", shepherd: "🐕" };
+const KITTY_COATS = {
+  classic:   { furMain: [248, 232, 208], furShadow: [216, 192, 162], belly: [255, 248, 238], accentDark: [216, 128, 66],  earInner: [246, 168, 178] },
+  sakura:    { furMain: [252, 234, 238], furShadow: [222, 192, 202], belly: [255, 248, 250], accentDark: [224, 126, 156], earInner: [248, 158, 184] },
+  sage:      { furMain: [238, 234, 214], furShadow: [198, 196, 170], belly: [252, 250, 236], accentDark: [124, 138, 98],  earInner: [236, 174, 164] },
+  autumn:    { furMain: [244, 174, 96],  furShadow: [208, 134, 62],  belly: [254, 240, 216], accentDark: [178, 86, 40],   earInner: [246, 164, 150] },
+  lavender:  { furMain: [238, 230, 250], furShadow: [196, 184, 218], belly: [252, 248, 255], accentDark: [138, 112, 188], earInner: [242, 168, 208] },
+  blueberry: { furMain: [234, 242, 252], furShadow: [188, 202, 224], belly: [250, 252, 255], accentDark: [102, 136, 194], earInner: [242, 170, 192] },
+};
+
+const CHAR_EMOJI = { sprout: "🍄", bunny: "🐰", raccoon: "🦝", dog: "🐶", shepherd: "🐶", kitty: "🐱" };
+const CHAR_LABEL = { sprout: "Sprout", bunny: "Bunny", raccoon: "Raccoon", dog: "Dog", shepherd: "Dog", kitty: "Kitty" };
+const THEME_LABEL = { classic: "Classic Red", sakura: "Sakura Pink", sage: "Sage Moss", autumn: "Autumn Amber", lavender: "Lavender Mist", blueberry: "Blueberry Mist" };
+const ACC_LABEL = { seasonal: "Seasonal", daily: "Daily Surprise", none: "No Hat", flower: "Flower Crown", witch: "Witch Hat", bow: "Bow", beanie: "Beanie", leaf: "Tiny Leaf", frog: "Frog Friend", beret: "Beret", halo: "Halo", cowboy: "Cowboy Hat", crown: "Crown" };
+
+function normalizeChar(ch) {
+  const s = String(ch || "sprout").toLowerCase();
+  return s === "shepherd" ? "dog" : s;
+}
 
 function rgbCss(c) {
   return `rgb(${c[0]},${c[1]},${c[2]})`;
@@ -307,10 +324,16 @@ let state = {
     cpu_pct: 0, ram_pct: 0, gpu_pct: -1,
     game_quiet: false, game_name: "", event_label: "", event_days: -1,
     treats: 0, treat_active: false, treat_kind: 0,
+    fw_variant: "standard", sensors_build: false,
+    buzzer_mode: "active", buzzer_style: "cozy", buzzer_quiet: true,
+    imu_present: false, imu_enabled: true, imu_shake_react: true,
+    imu_flip_sleep: true, imu_auto_rotate: false, imu_invert_tilt: false,
+    imu_calibrated: false, imu_tilt_x: 0, imu_tilt_y: 0, imu_upright: 100, imu_shakes: 0, dizzy: false,
   },
   settings: {
     ui_theme: "dark", minimize_to_tray: true, win_notifications: true, now_playing_enabled: true,
     on_air_enabled: true, game_quiet_enabled: true, auto_update_enabled: true,
+    firmware_variant: "standard",
     countdown_label: "", countdown_date: "", birthday_mmdd: "", outfits: [],
     manual_ip: "", city: "", nudge_enabled: false, nudge_interval_min: 60, nudge_kind: "alternate",
     reminders: [],
@@ -319,10 +342,11 @@ let state = {
   now_playing: { playing: false, title: "", artist: "" },
   on_air: { active: false, app: "", mic: false, cam: false },
   system_stats: { cpu: 0, ram: 0, gpu: -1, fullscreen: false, game_name: "" },
-  release: { current_version: "1.3.2", latest_version: "1.3.2", update_available: false },
+  release: { current_version: "1.4.0", latest_version: "1.4.0", update_available: false },
   usb_ports: [],
-  app_version: "1.3.2",
-  target_fw_version: "1.3.2",
+  firmware_variant: "standard",
+  app_version: "1.4.0",
+  target_fw_version: "1.4.0",
   cube_update_available: false,
   ota_bin_exists: true,
   auto_update_enabled: true,
@@ -442,6 +466,17 @@ function applyState(next) {
     showToast("A Sprout buddy stopped by to visit!");
   } else if (next.recent_event === "visit_end") {
     showToast("Visit finished!");
+  } else if (next.recent_event === "imu_shake") {
+    spawnPreviewHearts(4);
+    showToast("Wheee! Snowglobe sparkle swirl!");
+  } else if (next.recent_event === "imu_knock") {
+    spawnPreviewHearts(3);
+    showToast("Knock knock! Sprout perked up!");
+  } else if (next.recent_event === "imu_tumble") {
+    spawnPreviewHearts(3);
+    showToast("Whoa! Playful roly-poly tumble!");
+  } else if (next.recent_event === "imu_calibrated") {
+    showToast("Accelerometer calibrated & saved!");
   }
   if (next.device && next.device.treat_active && Number(next.device.treat_kind) > 0) {
     remoteTreatSyncPerfMs = performance.now();
@@ -463,6 +498,7 @@ function applyState(next) {
     system_stats: next.system_stats ?? state.system_stats,
     release: next.release ?? state.release,
     usb_ports: next.usb_ports ?? state.usb_ports,
+    firmware_variant: next.firmware_variant ?? state.firmware_variant,
     app_version: next.app_version ?? state.app_version,
     target_fw_version: next.target_fw_version ?? state.target_fw_version,
     cube_update_available: next.cube_update_available ?? state.cube_update_available,
@@ -773,14 +809,18 @@ function renderControls() {
   // Quick controls & stats
   const cubeFwPill = document.getElementById("cubeFwPill");
   const cubeFw = d.fw ? String(d.fw) : "";
-  const targetFw = state.target_fw_version || state.app_version || "1.3.2";
+  const targetFw = state.target_fw_version || state.app_version || "1.4.0";
+  const cubeIsSensors = Boolean(d.sensors_build) || d.fw_variant === "sensors";
+  const chosenFwVar = state.firmware_variant || (s && s.firmware_variant) || "standard";
   if (c.connected && cubeFw) {
+    const modTag = cubeIsSensors ? " · Mod" : "";
     if (state.cube_update_available) {
-      cubeFwPill.textContent = `Cube v${cubeFw} -> v${targetFw}`;
-      cubeFwPill.title = `Cube firmware update available (v${targetFw})`;
+      const targetTag = (chosenFwVar === "sensors" ? "Mod" : "Std");
+      cubeFwPill.textContent = `Cube v${cubeFw}${modTag} -> v${targetFw} (${targetTag})`;
+      cubeFwPill.title = `Cube firmware update/switch ready: v${targetFw} (${chosenFwVar})`;
     } else {
-      cubeFwPill.textContent = `Cube v${cubeFw}`;
-      cubeFwPill.title = "Cube firmware is up to date";
+      cubeFwPill.textContent = `Cube v${cubeFw}${modTag}`;
+      cubeFwPill.title = cubeIsSensors ? "Cube running Beeper + MPU-6050 Mod firmware" : "Cube running Standard stock firmware";
     }
   } else {
     cubeFwPill.textContent = "Cube offline";
@@ -805,12 +845,22 @@ function renderControls() {
   document.getElementById("btnTreat").title = `Treats given: ${Number(d.treats || 0)} (5 rotating surprises!)`;
 
   // Character & Theme chips
+  const activeChar = normalizeChar(d.character);
   document.querySelectorAll("#charGrid .pill-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.char === (d.character || "sprout"));
+    btn.classList.toggle("active", btn.dataset.char === activeChar);
   });
   document.querySelectorAll("#themeGrid .theme-chip").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.theme === (d.theme || "classic"));
   });
+
+  // Update compact Customize Buddy launcher summary
+  const custSum = document.getElementById("customizeSummary");
+  if (custSum) {
+    const chLabel = `${CHAR_EMOJI[activeChar] || "🍄"} ${CHAR_LABEL[activeChar] || "Sprout"}`;
+    const thLabel = THEME_LABEL[d.theme || "classic"] || "Classic Red";
+    const acLabel = ACC_LABEL[d.accessory || "seasonal"] || "Seasonal";
+    custSum.textContent = `${chLabel} · ${thLabel} · ${acLabel}`;
+  }
 
   // Mood, Time-of-Day, and Accessory pills
   document.querySelectorAll("#moodGrid .pill-btn").forEach((btn) => {
@@ -1062,6 +1112,100 @@ function renderControls() {
     b.classList.toggle("active", (b.dataset.cel === "true") === Boolean(d.use_celsius));
   });
 
+  // Firmware Option selector (Standard vs Beeper + MPU-6050 Mod) & Maker Hardware Mod cards
+  document.querySelectorAll("#fwVariantGroup button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.fwvar === chosenFwVar);
+  });
+  const fwVarBadge = document.getElementById("activeFwVariantBadge");
+  if (fwVarBadge) {
+    if (c.connected && cubeFw) {
+      fwVarBadge.textContent = cubeIsSensors ? "Cube: Sensors Mod" : "Cube: Standard";
+      fwVarBadge.classList.toggle("badge-ok", (cubeIsSensors ? "sensors" : "standard") === chosenFwVar);
+      fwVarBadge.classList.toggle("badge-warn", (cubeIsSensors ? "sensors" : "standard") !== chosenFwVar);
+    } else {
+      fwVarBadge.textContent = chosenFwVar === "sensors" ? "Selected: Sensors Mod" : "Selected: Standard";
+      fwVarBadge.classList.remove("badge-ok", "badge-warn");
+    }
+  }
+
+  const stockNotice = document.getElementById("sensorsStockNotice");
+  const sensorsWrap = document.getElementById("sensorsControlsWrap");
+  if (stockNotice && sensorsWrap) {
+    const showSensorCards = cubeIsSensors || (!c.connected && chosenFwVar === "sensors");
+    stockNotice.classList.toggle("hidden", showSensorCards);
+    sensorsWrap.classList.toggle("hidden", !showSensorCards);
+
+    const bzMode = d.buzzer_mode || "tone";
+    const bzStyle = d.buzzer_style || "cozy";
+    const bzMuted = Boolean(d.buzzer_muted) || bzMode === "off";
+    const bzStyleLabel = bzStyle === "gentle" ? "Whisper" : (bzStyle === "cheerful" ? "Bright" : "Cozy");
+    document.querySelectorAll("#buzzerStyleGroup button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.bzstyle === bzStyle);
+    });
+    document.getElementById("chkBuzzerQuiet").checked = d.buzzer_quiet !== false;
+    const chkBzMuted = document.getElementById("chkBuzzerMuted");
+    if (chkBzMuted) chkBzMuted.checked = Boolean(d.buzzer_muted);
+    const chkBzHourly = document.getElementById("chkBuzzerHourly");
+    if (chkBzHourly) chkBzHourly.checked = Boolean(d.buzzer_hourly);
+    const bzBadge = document.getElementById("buzzerStateBadge");
+    if (bzBadge) {
+      bzBadge.textContent = bzMuted ? "Silenced" : bzStyleLabel;
+      bzBadge.classList.toggle("badge-warn", bzMuted);
+      bzBadge.classList.toggle("badge-ok", !bzMuted);
+    }
+
+    // Top-bar quick Silence bell + Quick Actions Sing & Silence buttons
+    const btnTopMute = document.getElementById("btnTopMute");
+    const quickSoundRow = document.getElementById("quickSoundRow");
+    const btnQuickMute = document.getElementById("btnQuickMute");
+    if (btnTopMute) {
+      btnTopMute.classList.toggle("hidden", !showSensorCards);
+      btnTopMute.textContent = bzMuted ? "🔕" : "🔔";
+      btnTopMute.classList.toggle("is-muted", bzMuted);
+      btnTopMute.title = bzMuted ? "Cube beeper silenced (click to unmute)" : "Cube beeper on (click to silence)";
+    }
+    if (quickSoundRow) {
+      quickSoundRow.classList.toggle("hidden", !showSensorCards);
+    }
+    if (btnQuickMute) {
+      btnQuickMute.textContent = bzMuted ? "🔕 Silenced" : "🔔 Sound On";
+      btnQuickMute.classList.toggle("is-muted", bzMuted);
+    }
+
+    const imuBadge = document.getElementById("imuStateBadge");
+    const imuReadout = document.getElementById("imuLiveReadout");
+    if (imuBadge && imuReadout) {
+      if (!c.connected) {
+        imuBadge.textContent = "Offline";
+        imuBadge.classList.remove("badge-ok", "badge-warn");
+        imuReadout.textContent = "Connect your modded cube to see live MPU-6050 tilt & shake telemetry.";
+      } else if (d.imu_present) {
+        const tx = Number(d.imu_tilt_x || 0);
+        const ty = Number(d.imu_tilt_y || 0);
+        const shakes = Number(d.imu_shakes || 0);
+        const knocks = Number(d.imu_knocks || 0);
+        imuBadge.textContent = d.imu_calibrated
+          ? (d.imu_full_basis ? "3D Calibrated" : "MPU-6050 Calibrated")
+          : "MPU-6050 Ready";
+        imuBadge.classList.add("badge-ok");
+        imuBadge.classList.remove("badge-warn");
+        imuReadout.textContent = `Tilt X ${tx >= 0 ? "+" : ""}${tx}% · Pitch Y ${ty >= 0 ? "+" : ""}${ty}% · Shakes: ${shakes} · Taps: ${knocks}`;
+      } else {
+        imuBadge.textContent = "Not Detected";
+        imuBadge.classList.remove("badge-ok");
+        imuBadge.classList.add("badge-warn");
+        imuReadout.textContent = "No MPU-6050 found on I2C (SDA=GPIO 27, SCL=GPIO 22). Check 3.3V, GND, SDA & SCL.";
+      }
+    }
+    document.getElementById("chkImuEnabled").checked = d.imu_enabled !== false;
+    document.getElementById("chkImuRollToy").checked = d.imu_roll_toy !== false;
+    document.getElementById("chkImuShake").checked = d.imu_shake_react !== false;
+    document.getElementById("chkImuKnock").checked = d.imu_knock_react !== false;
+    document.getElementById("chkImuFlipSleep").checked = d.imu_flip_sleep !== false;
+    document.getElementById("chkImuAutoRot").checked = Boolean(d.imu_auto_rotate);
+    document.getElementById("chkImuInvert").checked = Boolean(d.imu_invert_tilt);
+  }
+
   // Weather & Wi-Fi info
   const wBadge = document.getElementById("weatherBadge");
   if (d.alert && d.alert !== "none") {
@@ -1128,7 +1272,7 @@ function renderControls() {
   document.getElementById("chkMinTray").checked = s.minimize_to_tray !== false;
   document.getElementById("chkAutoUpdate").checked = state.auto_update_enabled !== false;
   document.getElementById("chkAutoStart").checked = Boolean(state.start_with_windows);
-  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.3.2"}`;
+  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.4.0"}`;
 
   // Top-Bar Update Button & GitHub/Cube Update Drawer
   const rel = state.release || {};
@@ -1145,7 +1289,7 @@ function renderControls() {
   btnInstall.classList.toggle("hidden", !hasAppUpdate);
 
   const bannerText = document.getElementById("updateBannerText");
-  const appVer = state.app_version || "1.3.2";
+  const appVer = state.app_version || "1.4.0";
   if (hasAppUpdate && hasCubeUpdate) {
     bannerText.textContent = `✨ App v${rel.latest_version} & Cube v${targetFw} updates available!`;
   } else if (hasAppUpdate) {
@@ -1402,8 +1546,26 @@ function computeAnim(d, nowMs, nowDate) {
   const blinkPhase = nowMs % 3800;
   const isBlinking = (blinkPhase > 3620 && blinkPhase < 3770);
 
+  const isDizzy = !isSleeping && Boolean(d.dizzy);
+  const isSnowglobe = !isSleeping && Boolean(d.snowglobe);
+  const isTumbling = !isSleeping && Boolean(d.tumbling);
+  const tumbleDir = Number(d.tumble_dir || 1);
+  const isCurious = Boolean(d.curious);
+  const imuTiltX = (d.imu_present && d.imu_enabled !== false)
+    ? Math.max(-1, Math.min(1, Number(d.imu_tilt_x || 0) / 100.0))
+    : 0.0;
+  const isBalancing = !isSleeping && !isTumbling && !isDizzy && Math.abs(imuTiltX) >= 0.50;
+  const toyActive = !isSleeping && !isTumbling && !isDizzy && Boolean(d.toy_active);
+  const toyX = Number(d.toy_x || 120);
+  const tiltShiftX = Math.round(imuTiltX * (isBalancing ? 26.0 : 18.0));
+
   const glanceSlot = Math.floor(nowMs / 4500) % 5;
-  const glanceX = (glanceSlot === 1) ? -2 : (glanceSlot === 3 ? 2 : 0);
+  let glanceX = (glanceSlot === 1) ? -2 : (glanceSlot === 3 ? 2 : 0);
+  if (Math.abs(imuTiltX) > 0.14) {
+    glanceX = Math.max(-3, Math.min(3, Math.round(imuTiltX * 3.0)));
+  } else if (isDizzy) {
+    glanceX = Math.trunc(Math.sin(tSec * 14.0) * 3.0);
+  }
 
   const isOnAir = (Boolean(d.on_air) || mood === "on_air") && !isSleeping;
   const isDancing = (Boolean(d.media_playing) || mood === "dancing") && !isSleeping && !isTornado && !isWindy;
@@ -1474,20 +1636,26 @@ function computeAnim(d, nowMs, nowDate) {
     squashX = (breath > 0.5) ? 1 : 0;
   }
 
-  const shiverX = (isChilly && !isSleeping && !isHappy && (Math.floor(nowMs / 120) % 14 < 3))
+  let shiverX = (isChilly && !isSleeping && !isHappy && (Math.floor(nowMs / 120) % 14 < 3))
     ? ((Math.floor(nowMs / 40) % 2 === 0) ? -1 : 1)
     : 0;
+  if (isBalancing) {
+    shiverX = Math.trunc(Math.sin(tSec * 14.0) * 3.0);
+  }
+  if (isDizzy) {
+    shiverX = Math.trunc(Math.sin(tSec * 18.0) * 4.0);
+  }
 
   return {
     isNight, isDusk, isMorning, isSleeping, isHappy,
     isRainy, isStormy, isTornado, isWindy, lightningActive,
     isSnowy, isSunnyWarm, isChilly, isCloudy,
-    isBlinking, hasBubble, isFocusing, isConfetti, isDancing, isOnAir,
+    isBlinking, hasBubble, isFocusing, isConfetti, isDizzy, isSnowglobe, isTumbling, tumbleDir, isBalancing, isCurious, toyActive, toyX, isDancing, isOnAir,
     isBirthday, isEaster, isDecember, isSpringSakura, isAutumnLeaves, isNewYears, rainbowHearts,
     treatKind, treatMunching, treatElapsedSec,
     idleActivity, visitorKind,
     activeAcc, alertKind,
-    glanceX, bobY, squashX, shiverX, danceSwayX,
+    glanceX, tiltShiftX, imuTiltX, bobY, squashX, shiverX, danceSwayX,
     tSec, skyTop, skyBot,
   };
 }
@@ -2467,7 +2635,7 @@ function drawTreatProp(ch, bx, by) {
     cDraw.drawPixel(bx - 1, by + 2, [92, 54, 32]);
     cDraw.drawPixel(bx + 3, by + 3, [92, 54, 32]);
     cDraw.drawPixel(bx, by - 3, [254, 224, 168]);
-  } else if (ch === "shepherd") {
+  } else if (ch === "dog" || ch === "shepherd") {
     const boneDark = [214, 198, 168];
     const boneMain = [252, 246, 232];
     cDraw.fillCircle(bx - 6, by - 2, 3, boneDark);
@@ -2480,6 +2648,14 @@ function drawTreatProp(ch, bx, by) {
     cDraw.fillCircle(bx + 6, by - 3, 3, boneMain);
     cDraw.fillCircle(bx + 6, by + 2, 3, boneMain);
     cDraw.fillRect(bx - 6, by - 3, 12, 5, boneMain);
+  } else if (ch === "kitty") {
+    const fishMain = [244, 164, 88];
+    const fishDark = [198, 118, 52];
+    cDraw.fillTriangle(bx + 4, by, bx + 11, by - 5, bx + 11, by + 5, fishDark);
+    cDraw.fillEllipse(bx - 1, by + 1, 7, 4, fishDark);
+    cDraw.fillEllipse(bx - 1, by, 7, 4, fishMain);
+    cDraw.drawPixel(bx - 4, by - 1, [58, 38, 28]);
+    cDraw.drawFastVLine(bx + 1, by - 2, 4, fishDark);
   } else {
     drawTreatBerry(bx, by);
   }
@@ -2542,12 +2718,13 @@ function drawFairyLightsArc(nowMs, yOff) {
 }
 
 function drawSleepingCharacterInDoor(ch, themeKey, cx, cy, pal, anim) {
-  if (ch !== "bunny" && ch !== "raccoon" && ch !== "shepherd") {
+  const nc = normalizeChar(ch);
+  if (nc !== "bunny" && nc !== "raccoon" && nc !== "dog" && nc !== "kitty") {
     drawSleepingSproutInDoor(cx, cy, pal, anim);
     return;
   }
   const by = cy + anim.bobY;
-  if (ch === "bunny") {
+  if (nc === "bunny") {
     const coat = BUNNY_COATS[themeKey] || BUNNY_COATS.classic;
     cDraw.fillEllipse(cx - 7, by - 21, 4, 10, coat.furShadow);
     cDraw.fillEllipse(cx - 7, by - 21, 3, 9, coat.furMain);
@@ -2562,7 +2739,7 @@ function drawSleepingCharacterInDoor(ch, themeKey, cx, cy, pal, anim) {
     cDraw.fillEllipse(cx - 8, by + 2, 3, 2, pal.blush);
     cDraw.fillEllipse(cx + 8, by + 2, 3, 2, pal.blush);
     cDraw.fillCircle(cx, by + 1, 1, coat.earInner);
-  } else if (ch === "raccoon") {
+  } else if (nc === "raccoon") {
     const coat = RACCOON_COATS[themeKey] || RACCOON_COATS.classic;
     cDraw.fillCircle(cx - 10, by - 13, 5, coat.accentDark);
     cDraw.fillCircle(cx - 10, by - 13, 3, coat.earInner);
@@ -2576,16 +2753,32 @@ function drawSleepingCharacterInDoor(ch, themeKey, cx, cy, pal, anim) {
     cDraw.drawLine(cx - 8, by - 3, cx - 4, by - 3, coat.belly);
     cDraw.drawLine(cx + 4, by - 3, cx + 8, by - 3, coat.belly);
     cDraw.fillCircle(cx, by, 1, coat.accentDark);
-  } else {
-    const coat = SHEPHERD_COATS[themeKey] || SHEPHERD_COATS.classic;
-    cDraw.fillTriangle(cx - 13, by - 8, cx - 4, by - 12, cx - 12, by - 25, coat.accentDark);
-    cDraw.fillTriangle(cx - 11, by - 10, cx - 6, by - 12, cx - 11, by - 21, coat.earInner);
-    cDraw.fillTriangle(cx + 13, by - 8, cx + 4, by - 12, cx + 12, by - 25, coat.accentDark);
-    cDraw.fillTriangle(cx + 11, by - 10, cx + 6, by - 12, cx + 11, by - 21, coat.earInner);
+  } else if (nc === "kitty") {
+    const coat = KITTY_COATS[themeKey] || KITTY_COATS.classic;
+    cDraw.fillTriangle(cx - 12, by - 8, cx - 3, by - 12, cx - 11, by - 22, coat.furShadow);
+    cDraw.fillTriangle(cx - 11, by - 9, cx - 4, by - 12, cx - 10, by - 20, coat.furMain);
+    cDraw.fillTriangle(cx - 10, by - 10, cx - 6, by - 12, cx - 10, by - 17, coat.earInner);
+    cDraw.fillTriangle(cx + 12, by - 8, cx + 3, by - 12, cx + 11, by - 22, coat.accentDark);
+    cDraw.fillTriangle(cx + 10, by - 10, cx + 6, by - 12, cx + 10, by - 17, coat.earInner);
     cDraw.fillEllipse(cx, by - 3, 14, 11, coat.furShadow);
     cDraw.fillEllipse(cx, by - 4, 13, 10, coat.furMain);
-    cDraw.fillEllipse(cx, by + 1, 6, 4, coat.accentDark);
-    cDraw.fillCircle(cx, by, 2, [28, 22, 20]);
+    cDraw.fillEllipse(cx + 6, by - 9, 5, 4, coat.accentDark);
+    cDraw.drawLine(cx - 7, by - 3, cx - 3, by - 3, pal.eyeDark);
+    cDraw.drawLine(cx + 3, by - 3, cx + 7, by - 3, pal.eyeDark);
+    cDraw.fillCircle(cx, by, 1, coat.earInner);
+    cDraw.drawLine(cx - 14, by - 1, cx - 10, by, coat.furShadow);
+    cDraw.drawLine(cx + 10, by, cx + 14, by - 1, coat.furShadow);
+  } else {
+    const coat = DOG_COATS[themeKey] || DOG_COATS.classic;
+    cDraw.fillTriangle(cx - 13, by - 7, cx - 3, by - 12, cx - 11, by - 24, coat.accentDark);
+    cDraw.fillTriangle(cx - 11, by - 9, cx - 5, by - 12, cx - 10, by - 20, coat.earInner);
+    cDraw.fillTriangle(cx + 13, by - 7, cx + 3, by - 12, cx + 11, by - 24, coat.accentDark);
+    cDraw.fillTriangle(cx + 11, by - 9, cx + 5, by - 12, cx + 10, by - 20, coat.earInner);
+    cDraw.fillEllipse(cx, by - 3, 14, 11, coat.furShadow);
+    cDraw.fillEllipse(cx, by - 4, 13, 10, coat.furMain);
+    cDraw.fillTriangle(cx - 6, by - 13, cx + 6, by - 13, cx, by - 8, coat.accentDark);
+    cDraw.fillEllipse(cx, by + 1, 6, 4, coat.belly);
+    cDraw.fillCircle(cx, by, 2, [46, 34, 32]);
     cDraw.drawLine(cx - 7, by - 3, cx - 3, by - 3, pal.eyeDark);
     cDraw.drawLine(cx + 3, by - 3, cx + 7, by - 3, pal.eyeDark);
     cDraw.fillEllipse(cx - 8, by + 1, 2, 1, pal.blush);
@@ -2757,14 +2950,51 @@ function drawDoghouseHome(themeKey, pal, anim, nowMs) {
   cDraw.fillRoundRect(214, 140, 8, 10, 2, warmLight ? [255, 224, 118] : [176, 208, 222]);
   cDraw.drawRoundRect(214, 140, 8, 10, 2, [64, 54, 48]);
   if (anim.isDecember) drawFairyLightsArc(nowMs, 4);
-  if (anim.isSleeping) drawSleepingCharacterInDoor("shepherd", themeKey, doorX, doorTopY + 26, pal, anim);
+  if (anim.isSleeping) drawSleepingCharacterInDoor("dog", themeKey, doorX, doorTopY + 26, pal, anim);
   cDraw.fillRoundRect(doorX - 19, 189, 38, 5, 2, [168, 132, 96]);
 }
 
+function drawKittyCottageHome(themeKey, pal, anim, nowMs) {
+  const wickerMain = anim.isNight ? [124, 96, 72] : [204, 166, 122];
+  const wickerDark = anim.isNight ? [84, 62, 46]  : [156, 118, 82];
+  const wickerHi   = anim.isNight ? [146, 116, 88] : [232, 198, 152];
+  const roofMain   = anim.isNight ? lerpRgb(pal.capMain, [24, 28, 42], 110) : pal.capMain;
+  const roofDark   = anim.isNight ? lerpRgb(pal.capDark, [18, 22, 34], 110) : pal.capDark;
+  cDraw.fillEllipse(180, 194, 46, 10, pal.mossDark);
+  cDraw.fillRoundRect(142, 136, 76, 56, 16, wickerDark);
+  cDraw.fillRoundRect(145, 138, 70, 52, 14, wickerMain);
+  for (let wy = 148; wy <= 182; wy += 9) {
+    cDraw.drawFastHLine(148, wy, 64, wickerDark);
+    cDraw.drawFastHLine(148, wy + 1, 64, wickerHi);
+  }
+  cDraw.fillTriangle(146, 140, 164, 134, 150, 108, roofDark);
+  cDraw.fillTriangle(149, 138, 162, 134, 152, 114, roofMain);
+  cDraw.fillTriangle(214, 140, 196, 134, 210, 108, roofDark);
+  cDraw.fillTriangle(211, 138, 198, 134, 208, 114, roofMain);
+  cDraw.fillEllipse(180, 137, 42, 15, roofDark);
+  cDraw.fillEllipse(180, 135, 40, 14, roofMain);
+  const doorX = 180, doorTopY = 148;
+  const doorInside = anim.isSleeping ? [242, 182, 88] : [50, 36, 34];
+  cDraw.fillCircle(doorX, doorTopY + 12, 21, wickerDark);
+  cDraw.fillRect(doorX - 21, doorTopY + 12, 42, 30, wickerDark);
+  cDraw.fillCircle(doorX, doorTopY + 13, 18, doorInside);
+  cDraw.fillRect(doorX - 18, doorTopY + 13, 36, 28, doorInside);
+  if (anim.isSleeping) cDraw.fillCircle(doorX, doorTopY + 18, 14, [254, 214, 124]);
+  cDraw.fillCircle(142, 191, 6, [238, 116, 148]);
+  cDraw.drawLine(138, 189, 146, 193, [254, 178, 198]);
+  cDraw.drawLine(140, 195, 145, 187, [198, 82, 114]);
+  cDraw.drawLine(136, 194, 129, 196, [238, 116, 148]);
+  if (anim.isDecember) drawFairyLightsArc(nowMs, 2);
+  if (anim.isSleeping) drawSleepingCharacterInDoor("kitty", themeKey, doorX, doorTopY + 26, pal, anim);
+  cDraw.fillRoundRect(doorX - 20, 188, 40, 6, 3, [246, 172, 184]);
+}
+
 function drawCharacterHome(ch, themeKey, pal, anim, nowMs) {
-  if (ch === "bunny") drawBunnyBurrow(themeKey, pal, anim, nowMs);
-  else if (ch === "raccoon") drawRaccoonDen(themeKey, pal, anim, nowMs);
-  else if (ch === "shepherd") drawDoghouseHome(themeKey, pal, anim, nowMs);
+  const nc = normalizeChar(ch);
+  if (nc === "bunny") drawBunnyBurrow(themeKey, pal, anim, nowMs);
+  else if (nc === "raccoon") drawRaccoonDen(themeKey, pal, anim, nowMs);
+  else if (nc === "dog") drawDoghouseHome(themeKey, pal, anim, nowMs);
+  else if (nc === "kitty") drawKittyCottageHome(themeKey, pal, anim, nowMs);
   else drawLogHome(pal, anim, nowMs);
 }
 
@@ -3433,24 +3663,33 @@ function drawTennisBall(bx, by) {
   cDraw.drawPixel(bx - 2, by - 2, [238, 255, 176]);
 }
 
-function drawShepherdAwake(cx, baseY, pal, themeKey, anim, d, mini) {
-  const coat = SHEPHERD_COATS[themeKey] || SHEPHERD_COATS.classic;
-  const wag = Math.trunc(Math.sin(anim.tSec * (anim.isHappy || anim.isDancing ? 11.0 : 3.8)) * (anim.isHappy || anim.isDancing ? 6.0 : 2.5));
+function drawDogAwake(cx, baseY, pal, themeKey, anim, d, mini) {
+  const coat = DOG_COATS[themeKey] || DOG_COATS.classic;
+  const collarCol = [222, 76, 70];
+  const goldTag = [254, 216, 98];
+  const tongueCol = [246, 124, 142];
+  const wag = Math.trunc(Math.sin(anim.tSec * (anim.isHappy || anim.isDancing ? 11.0 : 4.0)) * (anim.isHappy || anim.isDancing ? 6.0 : 2.5));
   if (mini) {
     const x = cx + anim.shiverX + anim.danceSwayX;
     const y = baseY + anim.bobY;
     cDraw.fillEllipse(x, baseY + 14, 16, 4, pal.mossDark);
     cDraw.fillEllipse(x - 14, y + 6 + Math.trunc(wag / 2), 6, 3, coat.accentDark);
-    cDraw.fillEllipse(x - 11, y + 8 + Math.trunc(wag / 3), 4, 3, coat.furMain);
-    cDraw.fillTriangle(x - 12, y - 8, x - 4, y - 10, x - 11, y - 24, coat.accentDark);
-    cDraw.fillTriangle(x - 10, y - 9, x - 6, y - 10, x - 10, y - 19, coat.earInner);
-    cDraw.fillTriangle(x + 12, y - 8, x + 4, y - 10, x + 11, y - 24, coat.accentDark);
-    cDraw.fillTriangle(x + 10, y - 9, x + 6, y - 10, x + 10, y - 19, coat.earInner);
+    cDraw.fillEllipse(x - 16, y + 2 + Math.trunc(wag / 2), 4, 3, coat.furMain);
+    cDraw.fillTriangle(x - 12, y - 8, x - 3, y - 11, x - 10, y - 24, coat.accentDark);
+    cDraw.fillTriangle(x - 10, y - 9, x - 5, y - 11, x - 9, y - 19, coat.earInner);
+    cDraw.fillTriangle(x + 12, y - 8, x + 3, y - 11, x + 10, y - 24, coat.accentDark);
+    cDraw.fillTriangle(x + 10, y - 9, x + 5, y - 11, x + 9, y - 19, coat.earInner);
+    cDraw.fillEllipse(x - 10, y + 9, 6, 5, coat.accentDark);
+    cDraw.fillEllipse(x + 10, y + 9, 6, 5, coat.accentDark);
     cDraw.fillRoundRect(x - 12, y - 10, 24, 24, 10, coat.furShadow);
     cDraw.fillRoundRect(x - 11, y - 11, 22, 23, 9, coat.furMain);
     cDraw.fillEllipse(x, y + 8, 7, 5, coat.belly);
-    const mFaceY = y - 1;
-    cDraw.fillEllipse(x, mFaceY + 4, 6, 4, coat.accentDark);
+    cDraw.drawFastHLine(x - 9, y + 3, 18, collarCol);
+    cDraw.drawFastHLine(x - 9, y + 4, 18, collarCol);
+    cDraw.fillCircle(x, y + 6, 2, goldTag);
+    const mFaceY = y - 2;
+    cDraw.fillTriangle(x - 5, y - 11, x + 5, y - 11, x, y - 7, coat.accentDark);
+    cDraw.fillEllipse(x, mFaceY + 4, 6, 4, coat.belly);
     if (anim.isSleeping || anim.isBlinking) {
       cDraw.drawFastHLine(x - 7, mFaceY, 4, pal.eyeDark);
       cDraw.drawFastHLine(x + 3, mFaceY, 4, pal.eyeDark);
@@ -3465,7 +3704,8 @@ function drawShepherdAwake(cx, baseY, pal, themeKey, anim, d, mini) {
       cDraw.drawPixel(x - 6, mFaceY - 1, WHITE);
       cDraw.drawPixel(x + 4, mFaceY - 1, WHITE);
     }
-    cDraw.drawPixel(x, mFaceY + 3, [28, 22, 20]);
+    cDraw.fillCircle(x, mFaceY + 3, 1, [46, 34, 32]);
+    cDraw.drawPixel(x, mFaceY + 5, tongueCol);
     if (anim.isDancing) {
       const nCols = [[254, 216, 118], [248, 134, 168]];
       for (let i = 0; i < 2; i++) {
@@ -3479,64 +3719,65 @@ function drawShepherdAwake(cx, baseY, pal, themeKey, anim, d, mini) {
   const x = cx + anim.shiverX + anim.danceSwayX;
   const y = baseY + anim.bobY;
   const sx = anim.squashX;
-  cDraw.fillEllipse(cx, baseY + 34, 28 - Math.trunc(Math.abs(anim.bobY) / 2), 7, pal.mossDark);
-  cDraw.fillEllipse(x - 22, y + 18 + Math.trunc(wag / 3), 9, 6, coat.furShadow);
-  cDraw.fillEllipse(x - 29, y + 12 + Math.trunc(wag / 2), 9, 6, coat.furMain);
-  cDraw.fillEllipse(x - 35, y + 6 + wag, 8, 6, coat.accentDark);
-  let footLiftL = anim.isHappy ? -3 : 0, footLiftR = anim.isHappy ? -2 : 0;
+  cDraw.fillEllipse(cx, baseY + 32, 31 - Math.trunc(Math.abs(anim.bobY) / 2), 7, pal.mossDark);
+  cDraw.fillEllipse(x - 25, y + 20 + Math.trunc(wag / 3), 10, 6, coat.accentDark);
+  cDraw.fillEllipse(x - 32, y + 12 + Math.trunc(wag / 2), 9, 6, coat.accentDark);
+  cDraw.fillEllipse(x - 34, y + 6 + wag, 6, 4, coat.furMain);
+  cDraw.fillEllipse(x - 17 - sx, y + 19, 12, 11, coat.accentDark);
+  cDraw.fillEllipse(x + 17 + sx, y + 19, 12, 11, coat.accentDark);
+  cDraw.fillEllipse(x - 19 - sx, y + 27, 7, 4, coat.furMain);
+  cDraw.fillEllipse(x + 19 + sx, y + 27, 7, 4, coat.furMain);
+  cDraw.fillEllipse(x, y + 11, 19 + sx, 18, coat.furShadow);
+  cDraw.fillEllipse(x, y + 10, 17 + sx, 17, coat.furMain);
+  cDraw.fillEllipse(x, y + 10, 12, 11, coat.belly);
+  let pawLiftL = anim.isHappy ? -4 : 0, pawLiftR = anim.isHappy ? -2 : 0;
   if (anim.isDancing) {
     const beatSide = Math.sin(anim.tSec * 6.5) > 0.0;
-    footLiftL = beatSide ? -4 : 0; footLiftR = beatSide ? 0 : -4;
+    pawLiftL = beatSide ? -5 : 0; pawLiftR = beatSide ? 0 : -5;
   }
-  cDraw.fillEllipse(x - 11, y + 30 + footLiftL, 8, 5, coat.furShadow);
-  cDraw.fillEllipse(x + 11, y + 30 + footLiftR, 8, 5, coat.furShadow);
-  cDraw.fillRoundRect(x - 21 - sx, y - 10, 42 + sx * 2, 39, 17, coat.furShadow);
-  cDraw.fillRoundRect(x - 19 - sx, y - 11, 38 + sx * 2, 36, 16, coat.furMain);
-  cDraw.fillEllipse(x - 12, y + 8, 10, 12, coat.accentDark);
-  cDraw.fillEllipse(x + 12, y + 8, 10, 12, coat.accentDark);
-  cDraw.fillEllipse(x, y + 17, 13, 10, coat.belly);
-  const shL = x - 15 - sx, shR = x + 15 + sx, shY = y + 11;
   if (anim.isTornado) {
-    drawTintedArm(shL, shY - 3, x - 26 - sx, y - 9, 5, coat.furMain);
-    drawTintedArm(shR, shY - 3, x + 26 + sx, y - 9, 5, coat.furMain);
-  } else if (anim.isHappy) {
-    drawTintedArm(shL, shY - 2, x - 28 - sx, y + 1, 5, coat.furMain);
-    drawTintedArm(shR, shY - 2, x + 28 + sx, y + 1, 5, coat.furMain);
+    drawTintedArm(x - 12, y + 8, x - 26 - sx, y - 8, 4, coat.furMain);
+    drawTintedArm(x + 12, y + 8, x + 26 + sx, y - 8, 4, coat.furMain);
   } else if (anim.hasBubble && d && d.bubble_kind === "hydrate") {
-    drawTintedArm(shL, shY, x - 24 - sx, y + 15, 5, coat.furMain);
-    drawTintedArm(shR, shY - 1, x + 28 + sx, y + 5, 5, coat.furMain);
-    const dx = x + 34, dy = y - 2;
+    cDraw.fillRoundRect(x - 11, y + 12, 8, 18, 4, coat.furMain);
+    cDraw.fillEllipse(x - 7, y + 29, 5, 4, coat.belly);
+    drawTintedArm(x + 11, y + 10, x + 26 + sx, y + 3, 4, coat.furMain);
+    const dx = x + 33, dy = y - 4;
     cDraw.fillCircle(dx, dy + 3, 6, [92, 194, 248]);
     cDraw.fillTriangle(dx - 5, dy + 1, dx + 5, dy + 1, dx, dy - 8, [92, 194, 248]);
     cDraw.fillCircle(dx - 2, dy + 2, 2, [214, 244, 255]);
-  } else if (anim.isDancing) {
-    const wave = Math.trunc(Math.sin(anim.tSec * 6.5) * 8.0);
-    drawTintedArm(shL, shY - 1, x - 28 - sx, y + 7 - wave, 5, coat.furMain);
-    drawTintedArm(shR, shY - 1, x + 28 + sx, y + 7 + wave, 5, coat.furMain);
   } else {
-    drawTintedArm(shL, shY, x - 24 - sx, y + 15, 5, coat.furMain);
-    drawTintedArm(shR, shY, x + 24 + sx, y + 15, 5, coat.furMain);
+    cDraw.fillRoundRect(x - 11, y + 12 + pawLiftL, 8, 18, 4, coat.furMain);
+    cDraw.fillRoundRect(x + 3, y + 12 + pawLiftR, 8, 18, 4, coat.furMain);
+    cDraw.fillEllipse(x - 7, y + 29 + pawLiftL, 5, 4, coat.belly);
+    cDraw.fillEllipse(x + 7, y + 29 + pawLiftR, 5, 4, coat.belly);
   }
   if (anim.isChilly) {
-    cDraw.fillRoundRect(x - 21 - sx, y + 15, 42 + sx * 2, 7, 3, pal.scarfA);
-    for (let rx = x - 14; rx <= x + 14; rx += 8) cDraw.fillRect(rx, y + 15, 3, 7, pal.scarfB);
-    cDraw.fillRoundRect(x + 8, y + 19, 9, 10, 3, pal.scarfA);
-    cDraw.fillRect(x + 8, y + 24, 9, 3, pal.scarfB);
+    cDraw.fillRoundRect(x - 19 - sx, y - 4, 38 + sx * 2, 7, 3, pal.scarfA);
+    for (let rx = x - 12; rx <= x + 12; rx += 8) cDraw.fillRect(rx, y - 4, 3, 7, pal.scarfB);
+    cDraw.fillRoundRect(x + 7, y + 1, 8, 10, 3, pal.scarfA);
+    cDraw.fillRect(x + 7, y + 6, 8, 3, pal.scarfB);
+  } else {
+    cDraw.fillRoundRect(x - 15, y - 3, 30, 6, 3, collarCol);
+    cDraw.fillCircle(x, y + 4, 4, goldTag);
+    cDraw.drawPixel(x - 1, y + 3, WHITE);
   }
-  const headY = y - 10;
+  const headY = y - 18;
   const ew = Math.trunc(Math.sin(anim.tSec * (anim.isHappy ? 7.5 : 2.2)) * 2.0);
-  cDraw.fillTriangle(x - 24, headY - 8, x - 8, headY - 17, x - 22 - Math.trunc(ew / 2), headY - 46, coat.accentDark);
-  cDraw.fillTriangle(x - 21, headY - 11, x - 10, headY - 16, x - 20 - Math.trunc(ew / 2), headY - 38, coat.earInner);
-  cDraw.fillTriangle(x + 24, headY - 8, x + 8, headY - 17, x + 22 + Math.trunc(ew / 2), headY - 46, coat.accentDark);
-  cDraw.fillTriangle(x + 21, headY - 11, x + 10, headY - 16, x + 20 + Math.trunc(ew / 2), headY - 38, coat.earInner);
-  cDraw.fillEllipse(x, headY + 1, 28 + sx, 22, coat.furShadow);
-  cDraw.fillEllipse(x, headY, 26 + sx, 21, coat.furMain);
-  cDraw.fillEllipse(x, headY - 11, 13, 8, coat.accentDark);
-  cDraw.fillCircle(x - 9, headY - 7, 2, coat.belly);
-  cDraw.fillCircle(x + 9, headY - 7, 2, coat.belly);
-  const faceY = headY + 2;
-  cDraw.fillEllipse(x, faceY + 8, 10, 7, coat.accentDark);
-  cDraw.fillEllipse(x, faceY + 9, 7, 4, coat.furShadow);
+  cDraw.fillTriangle(x - 21, headY - 4, x - 5, headY - 15, x - 18 - Math.trunc(ew / 2), headY - 42, coat.accentDark);
+  cDraw.fillTriangle(x - 18, headY - 8, x - 8, headY - 14, x - 17 - Math.trunc(ew / 2), headY - 33, coat.earInner);
+  cDraw.fillTriangle(x + 21, headY - 4, x + 5, headY - 15, x + 18 + Math.trunc(ew / 2), headY - 42, coat.accentDark);
+  cDraw.fillTriangle(x + 18, headY - 8, x + 8, headY - 14, x + 17 + Math.trunc(ew / 2), headY - 33, coat.earInner);
+  cDraw.fillEllipse(x, headY + 1, 26 + sx, 21, coat.furShadow);
+  cDraw.fillEllipse(x, headY, 25 + sx, 20, coat.furMain);
+  cDraw.fillEllipse(x - 20, headY + 6, 7, 6, coat.furMain);
+  cDraw.fillEllipse(x + 20, headY + 6, 7, 6, coat.furMain);
+  cDraw.fillTriangle(x - 11, headY - 18, x + 11, headY - 18, x, headY - 9, coat.accentDark);
+  cDraw.fillEllipse(x, headY - 17, 11, 4, coat.accentDark);
+  cDraw.fillEllipse(x - 10, headY - 8, 2, 1, coat.accentDark);
+  cDraw.fillEllipse(x + 10, headY - 8, 2, 1, coat.accentDark);
+  const faceY = headY + 1;
+  cDraw.fillEllipse(x, faceY + 7, 12, 8, coat.belly);
   if (!anim.isRainy) {
     if (anim.isBirthday) {
       const py = headY - 19;
@@ -3547,11 +3788,183 @@ function drawShepherdAwake(cx, baseY, pal, themeKey, anim, d, mini) {
       drawAccessory(x, headY + 1, anim.activeAcc, pal, anim.tSec);
     }
   }
-  drawCritterFaceExpr(x, faceY, pal, anim, coat.furShadow, [28, 22, 20], false);
-  drawCritterProps("shepherd", x, y, headY - 4, faceY, anim);
+  drawCritterFaceExpr(x, faceY, pal, anim, coat.belly, [46, 34, 32], false);
+  if (!anim.isTornado && !anim.lightningActive && !anim.isSleeping) {
+    cDraw.fillEllipse(x, faceY + 12, 3, 3, tongueCol);
+  }
+  drawCritterProps("dog", x, y, headY - 4, faceY, anim);
 }
 
-function drawShepherdTennisFetch(cx, baseY, pal, themeKey, anim, d) {
+function drawKittyAwake(cx, baseY, pal, themeKey, anim, d, mini) {
+  const coat = KITTY_COATS[themeKey] || KITTY_COATS.classic;
+  const collarCol = [238, 114, 152];
+  const goldBell = [254, 218, 96];
+  const swish = Math.trunc(Math.sin(anim.tSec * (anim.isHappy || anim.isDancing ? 7.0 : 2.6)) * (anim.isHappy ? 5.0 : 3.0));
+  if (mini) {
+    const x = cx + anim.shiverX + anim.danceSwayX;
+    const y = baseY + anim.bobY;
+    cDraw.fillEllipse(x, baseY + 14, 16, 4, pal.mossDark);
+    cDraw.fillEllipse(x - 14, y + 6 + Math.trunc(swish / 2), 5, 3, coat.furShadow);
+    cDraw.fillCircle(x - 17, y + 1 + Math.trunc(swish / 2), 3, coat.accentDark);
+    cDraw.fillTriangle(x - 11, y - 8, x - 3, y - 11, x - 10, y - 21, coat.furShadow);
+    cDraw.fillTriangle(x - 10, y - 9, x - 4, y - 11, x - 9, y - 19, coat.furMain);
+    cDraw.fillTriangle(x - 9, y - 10, x - 5, y - 11, x - 9, y - 16, coat.earInner);
+    cDraw.fillTriangle(x + 11, y - 8, x + 3, y - 11, x + 10, y - 21, coat.accentDark);
+    cDraw.fillTriangle(x + 9, y - 10, x + 5, y - 11, x + 9, y - 16, coat.earInner);
+    cDraw.fillRoundRect(x - 12, y - 10, 24, 24, 10, coat.furShadow);
+    cDraw.fillRoundRect(x - 11, y - 11, 22, 23, 9, coat.furMain);
+    cDraw.fillEllipse(x + 5, y - 8, 5, 4, coat.accentDark);
+    cDraw.fillEllipse(x, y + 8, 7, 5, coat.belly);
+    cDraw.drawFastHLine(x - 8, y + 3, 16, collarCol);
+    cDraw.drawFastHLine(x - 8, y + 4, 16, collarCol);
+    cDraw.fillCircle(x, y + 6, 2, goldBell);
+    const mFaceY = y - 2;
+    if (anim.isSleeping || anim.isBlinking) {
+      cDraw.drawFastHLine(x - 7, mFaceY, 4, pal.eyeDark);
+      cDraw.drawFastHLine(x + 3, mFaceY, 4, pal.eyeDark);
+    } else if (anim.isHappy) {
+      cDraw.drawLine(x - 7, mFaceY + 1, x - 5, mFaceY - 1, pal.eyeDark);
+      cDraw.drawLine(x - 5, mFaceY - 1, x - 3, mFaceY + 1, pal.eyeDark);
+      cDraw.drawLine(x + 3, mFaceY + 1, x + 5, mFaceY - 1, pal.eyeDark);
+      cDraw.drawLine(x + 5, mFaceY - 1, x + 7, mFaceY + 1, pal.eyeDark);
+    } else {
+      cDraw.fillCircle(x - 5, mFaceY, 2, pal.eyeDark);
+      cDraw.fillCircle(x + 5, mFaceY, 2, pal.eyeDark);
+      cDraw.drawPixel(x - 6, mFaceY - 1, WHITE);
+      cDraw.drawPixel(x + 4, mFaceY - 1, WHITE);
+    }
+    cDraw.drawPixel(x, mFaceY + 3, coat.earInner);
+    cDraw.drawFastHLine(x - 13, mFaceY + 2, 4, coat.furShadow);
+    cDraw.drawFastHLine(x + 9, mFaceY + 2, 4, coat.furShadow);
+    if (anim.isDancing) {
+      const nCols = [[254, 216, 118], [248, 134, 168]];
+      for (let i = 0; i < 2; i++) {
+        const p = (anim.tSec * 0.85 + i * 0.5) % 1.0;
+        drawMusicNote(cx + (i === 0 ? -28 : 24), baseY - 12 - Math.trunc(p * 22.0), nCols[i]);
+      }
+    }
+    if (anim.isOnAir) drawCritterHeadphones(x, y - 4, mFaceY, true);
+    return;
+  }
+  const x = cx + anim.shiverX + anim.danceSwayX;
+  const y = baseY + anim.bobY;
+  const sx = anim.squashX;
+  cDraw.fillEllipse(cx, baseY + 32, 30 - Math.trunc(Math.abs(anim.bobY) / 2), 7, pal.mossDark);
+  cDraw.fillEllipse(x - 24, y + 20 + Math.trunc(swish / 4), 8, 5, coat.furShadow);
+  cDraw.fillEllipse(x - 31, y + 12 + Math.trunc(swish / 2), 6, 7, coat.furMain);
+  cDraw.fillCircle(x - 30 + Math.trunc(swish / 2), y + 3 + Math.trunc(swish / 2), 5, coat.accentDark);
+  cDraw.fillEllipse(x - 16 - sx, y + 19, 11, 10, coat.accentDark);
+  cDraw.fillEllipse(x + 16 + sx, y + 19, 11, 10, coat.furShadow);
+  cDraw.fillEllipse(x - 18 - sx, y + 27, 6, 4, coat.belly);
+  cDraw.fillEllipse(x + 18 + sx, y + 27, 6, 4, coat.belly);
+  cDraw.fillEllipse(x, y + 11, 18 + sx, 17, coat.furShadow);
+  cDraw.fillEllipse(x, y + 10, 16 + sx, 16, coat.furMain);
+  cDraw.fillEllipse(x, y + 11, 11, 11, coat.belly);
+  let pawLiftL = anim.isHappy ? -4 : 0, pawLiftR = anim.isHappy ? -2 : 0;
+  if (anim.isDancing) {
+    const beatSide = Math.sin(anim.tSec * 6.5) > 0.0;
+    pawLiftL = beatSide ? -5 : 0; pawLiftR = beatSide ? 0 : -5;
+  }
+  if (anim.isTornado) {
+    drawTintedArm(x - 11, y + 8, x - 25 - sx, y - 8, 4, coat.furMain);
+    drawTintedArm(x + 11, y + 8, x + 25 + sx, y - 8, 4, coat.furMain);
+  } else if (anim.hasBubble && d && d.bubble_kind === "hydrate") {
+    cDraw.fillRoundRect(x - 10, y + 12, 7, 17, 3, coat.furMain);
+    cDraw.fillEllipse(x - 6, y + 29, 5, 3, coat.belly);
+    drawTintedArm(x + 10, y + 10, x + 25 + sx, y + 3, 4, coat.furMain);
+    const dx = x + 32, dy = y - 4;
+    cDraw.fillCircle(dx, dy + 3, 6, [92, 194, 248]);
+    cDraw.fillTriangle(dx - 5, dy + 1, dx + 5, dy + 1, dx, dy - 8, [92, 194, 248]);
+    cDraw.fillCircle(dx - 2, dy + 2, 2, [214, 244, 255]);
+  } else {
+    cDraw.fillRoundRect(x - 10, y + 12 + pawLiftL, 7, 17, 3, coat.furMain);
+    cDraw.fillRoundRect(x + 3, y + 12 + pawLiftR, 7, 17, 3, coat.furMain);
+    cDraw.fillEllipse(x - 6, y + 29 + pawLiftL, 5, 3, coat.belly);
+    cDraw.fillEllipse(x + 6, y + 29 + pawLiftR, 5, 3, coat.belly);
+  }
+  if (anim.isChilly) {
+    cDraw.fillRoundRect(x - 18 - sx, y - 4, 36 + sx * 2, 7, 3, pal.scarfA);
+    for (let rx = x - 12; rx <= x + 12; rx += 8) cDraw.fillRect(rx, y - 4, 3, 7, pal.scarfB);
+    cDraw.fillRoundRect(x + 7, y + 1, 8, 10, 3, pal.scarfA);
+    cDraw.fillRect(x + 7, y + 6, 8, 3, pal.scarfB);
+  } else {
+    cDraw.fillRoundRect(x - 14, y - 3, 28, 5, 2, collarCol);
+    cDraw.fillCircle(x, y + 4, 4, goldBell);
+    cDraw.drawFastHLine(x - 2, y + 5, 4, [178, 134, 42]);
+    cDraw.drawPixel(x - 1, y + 2, WHITE);
+  }
+  const headY = y - 18;
+  const tw = Math.trunc(Math.sin(anim.tSec * (anim.isHappy ? 6.5 : 1.8)) * 1.5);
+  cDraw.fillTriangle(x - 22, headY - 3, x - 5, headY - 14, x - 20 - Math.trunc(tw / 2), headY - 36, coat.furShadow);
+  cDraw.fillTriangle(x - 20, headY - 5, x - 7, headY - 14, x - 19 - Math.trunc(tw / 2), headY - 33, coat.furMain);
+  cDraw.fillTriangle(x - 18, headY - 7, x - 9, headY - 13, x - 17 - Math.trunc(tw / 2), headY - 26, coat.earInner);
+  cDraw.fillTriangle(x + 22, headY - 3, x + 5, headY - 14, x + 20 + Math.trunc(tw / 2), headY - 36, coat.accentDark);
+  cDraw.fillTriangle(x + 18, headY - 7, x + 9, headY - 13, x + 17 + Math.trunc(tw / 2), headY - 26, coat.earInner);
+  cDraw.fillEllipse(x, headY + 1, 26 + sx, 21, coat.furShadow);
+  cDraw.fillEllipse(x, headY, 25 + sx, 20, coat.furMain);
+  cDraw.fillEllipse(x + 12, headY - 11, 10, 8, coat.accentDark);
+  cDraw.drawFastVLine(x - 3, headY - 18, 5, coat.furShadow);
+  cDraw.drawFastVLine(x, headY - 19, 6, coat.furShadow);
+  cDraw.drawFastVLine(x + 3, headY - 18, 5, coat.furShadow);
+  const faceY = headY + 2;
+  cDraw.drawLine(x - 27, faceY + 2, x - 18, faceY + 4, coat.furShadow);
+  cDraw.drawLine(x - 28, faceY + 7, x - 18, faceY + 7, coat.furShadow);
+  cDraw.drawLine(x + 18, faceY + 4, x + 27, faceY + 2, coat.furShadow);
+  cDraw.drawLine(x + 18, faceY + 7, x + 28, faceY + 7, coat.furShadow);
+  if (!anim.isRainy) {
+    if (anim.isBirthday) {
+      const py = headY - 19;
+      cDraw.fillTriangle(x - 12, py, x + 12, py, x, py - 22, [248, 134, 172]);
+      cDraw.drawLine(x - 8, py - 7, x + 7, py - 7, [254, 232, 126]);
+      cDraw.fillCircle(x, py - 23, 3, [255, 238, 134]);
+    } else {
+      drawAccessory(x, headY + 1, anim.activeAcc, pal, anim.tSec);
+    }
+  }
+  drawCritterFaceExpr(x, faceY, pal, anim, coat.furMain, coat.earInner, false);
+  drawCritterProps("kitty", x, y, headY - 4, faceY, anim);
+}
+
+function drawYarnBall(bx, by) {
+  cDraw.fillCircle(bx, by, 7, [238, 108, 146]);
+  cDraw.drawCircle(bx, by, 7, [184, 68, 104]);
+  cDraw.drawLine(bx - 5, by - 2, bx + 5, by + 2, [255, 176, 198]);
+  cDraw.drawLine(bx - 4, by + 4, bx + 4, by - 4, [255, 176, 198]);
+  cDraw.drawLine(bx - 2, by - 5, bx + 2, by + 5, [184, 68, 104]);
+}
+
+function drawKittyYarnChase(cx, baseY, pal, themeKey, anim, d) {
+  const te = anim.treatElapsedSec || 0;
+  if (te < 7.2) {
+    const bx = Math.trunc(80.0 + Math.sin(te * 2.4) * 54.0);
+    const by = 196 - Math.trunc(Math.abs(Math.sin(te * 5.2)) * 28.0);
+    const catX = Math.trunc(80.0 + Math.sin(Math.max(0, te - 0.28) * 2.4) * 44.0);
+    let prevX = 142, prevY = 192;
+    for (let i = 1; i <= 5; i++) {
+      const u = i / 5.0;
+      const tx = prevX + Math.trunc((bx - prevX) * u);
+      const ty = 196 - Math.trunc(Math.sin(u * Math.PI + te * 3.0) * 8.0);
+      cDraw.drawLine(prevX, prevY, tx, ty, [238, 108, 146]);
+      prevX = tx; prevY = ty;
+    }
+    const chaseAnim = { ...anim, isHappy: true, treatMunching: false, isRainy: false, bobY: -Math.trunc(Math.abs(Math.sin(te * 10.5)) * 12.0), glanceX: bx > catX ? 2 : -2 };
+    drawKittyAwake(catX, baseY, pal, themeKey, chaseAnim, d, false);
+    cDraw.fillEllipse(bx, 206, 6, 2, pal.mossDark);
+    drawYarnBall(bx, by);
+  } else {
+    const winAnim = { ...anim, isHappy: true, treatMunching: false, isRainy: false };
+    drawKittyAwake(cx, baseY, pal, themeKey, winAnim, d, false);
+    drawYarnBall(cx + 28 + winAnim.danceSwayX, baseY + 14 + winAnim.bobY);
+    for (let i = 0; i < 6; i++) {
+      const p = ((te - 7.2) * 0.8 + i * 0.18) % 1.0;
+      const hx = cx + Math.trunc(Math.sin(i * 1.4 + anim.tSec * 2.8) * 32.0);
+      const hy = baseY - 36 - Math.trunc(p * 30.0);
+      drawHeart(hx, hy, (i % 2 === 0) ? 4 : 3, (i % 2 === 0) ? pal.heartColor : [248, 146, 186]);
+    }
+  }
+}
+
+function drawDogTennisFetch(cx, baseY, pal, themeKey, anim, d) {
   const te = anim.treatElapsedSec || 0;
   if (te < 7.2) {
     const bx = Math.trunc(78.0 + Math.sin(te * 2.5) * 52.0);
@@ -3561,13 +3974,13 @@ function drawShepherdTennisFetch(cx, baseY, pal, themeKey, anim, d) {
     cDraw.fillCircle(pupX - 18, 204, 4, [232, 228, 212]);
     cDraw.fillCircle(pupX - 28, 202, 2, [218, 214, 198]);
     const chaseAnim = { ...anim, isHappy: true, treatMunching: false, isRainy: false, bobY: -hop };
-    drawShepherdAwake(pupX, baseY, pal, themeKey, chaseAnim, d, false);
+    drawDogAwake(pupX, baseY, pal, themeKey, chaseAnim, d, false);
     cDraw.fillEllipse(bx, 206, 6, 2, pal.mossDark);
     drawTennisBall(bx, by);
   } else {
     const winAnim = { ...anim, isHappy: true, treatMunching: false, isRainy: false };
-    drawShepherdAwake(cx, baseY, pal, themeKey, winAnim, d, false);
-    drawTennisBall(cx + 28 + winAnim.danceSwayX, baseY + 6 + winAnim.bobY);
+    drawDogAwake(cx, baseY, pal, themeKey, winAnim, d, false);
+    drawTennisBall(cx + 28 + winAnim.danceSwayX, baseY + 12 + winAnim.bobY);
     for (let i = 0; i < 6; i++) {
       const p = ((te - 7.2) * 0.8 + i * 0.18) % 1.0;
       const hx = cx + Math.trunc(Math.sin(i * 1.4 + anim.tSec * 2.8) * 32.0);
@@ -3578,51 +3991,60 @@ function drawShepherdTennisFetch(cx, baseY, pal, themeKey, anim, d) {
 }
 
 function drawCharacterAwake(ch, themeKey, cx, baseY, pal, anim, d, mini) {
-  if (ch === "bunny") drawBunnyAwake(cx, baseY, pal, themeKey, anim, d, mini);
-  else if (ch === "raccoon") drawRaccoonAwake(cx, baseY, pal, themeKey, anim, d, mini);
-  else if (ch === "shepherd") drawShepherdAwake(cx, baseY, pal, themeKey, anim, d, mini);
+  const nc = normalizeChar(ch);
+  if (nc === "bunny") drawBunnyAwake(cx, baseY, pal, themeKey, anim, d, mini);
+  else if (nc === "raccoon") drawRaccoonAwake(cx, baseY, pal, themeKey, anim, d, mini);
+  else if (nc === "dog") drawDogAwake(cx, baseY, pal, themeKey, anim, d, mini);
+  else if (nc === "kitty") drawKittyAwake(cx, baseY, pal, themeKey, anim, d, mini);
   else drawSproutAwake(cx, baseY, pal, anim, d, mini);
 }
 
 function drawCharacterScaled(ch, themeKey, cx, cy, sc, pal, panicked, running, tSec) {
-  if (ch !== "bunny" && ch !== "raccoon" && ch !== "shepherd") {
+  const nc = normalizeChar(ch);
+  if (nc !== "bunny" && nc !== "raccoon" && nc !== "dog" && nc !== "kitty") {
     drawSproutScaled(cx, cy, sc, pal, panicked, running, tSec);
     return;
   }
   const S = (v) => Math.max(1, Math.round(v * sc));
-  const coat = ch === "bunny" ? (BUNNY_COATS[themeKey] || BUNNY_COATS.classic)
-    : (ch === "shepherd" ? (SHEPHERD_COATS[themeKey] || SHEPHERD_COATS.classic) : (RACCOON_COATS[themeKey] || RACCOON_COATS.classic));
+  const coat = nc === "bunny" ? (BUNNY_COATS[themeKey] || BUNNY_COATS.classic)
+    : (nc === "dog" ? (DOG_COATS[themeKey] || DOG_COATS.classic)
+    : (nc === "kitty" ? (KITTY_COATS[themeKey] || KITTY_COATS.classic) : (RACCOON_COATS[themeKey] || RACCOON_COATS.classic)));
   const x = cx, y = cy;
   if (!panicked) cDraw.fillEllipse(x, y + S(32), S(24), S(6), pal.mossDark);
   const kick = Math.trunc(Math.sin(tSec * (running ? 26.0 : 20.0)) * S(5));
-  if (ch === "raccoon") {
+  if (nc === "raccoon") {
     cDraw.fillEllipse(x - S(26), y + S(12) + Math.trunc(kick / 2), S(12), S(6), coat.accentDark);
     cDraw.fillEllipse(x - S(20), y + S(15), S(8), S(5), coat.furMain);
-  } else if (ch === "shepherd") {
-    cDraw.fillEllipse(x - S(26), y + S(10) + Math.trunc(kick / 2), S(11), S(5), coat.accentDark);
-    cDraw.fillEllipse(x - S(20), y + S(14), S(8), S(4), coat.furMain);
+  } else if (nc === "dog" || nc === "kitty") {
+    cDraw.fillEllipse(x - S(26), y + S(10) + Math.trunc(kick / 2), S(10), S(5), coat.accentDark);
+    cDraw.fillEllipse(x - S(20), y + S(14), S(7), S(4), coat.furMain);
   } else {
     cDraw.fillCircle(x + S(20), y + S(16), S(7), coat.belly);
   }
-  cDraw.fillEllipse(x - S(10), y + S(29) + kick, S(7), S(4), ch === "raccoon" ? coat.accentDark : coat.furShadow);
-  cDraw.fillEllipse(x + S(10), y + S(29) - kick, S(7), S(4), ch === "raccoon" ? coat.accentDark : coat.furShadow);
+  cDraw.fillEllipse(x - S(10), y + S(29) + kick, S(7), S(4), nc === "raccoon" ? coat.accentDark : coat.furShadow);
+  cDraw.fillEllipse(x + S(10), y + S(29) - kick, S(7), S(4), nc === "raccoon" ? coat.accentDark : coat.furShadow);
   cDraw.fillRoundRect(x - S(20), y - S(10), S(40), S(36), S(14), coat.furMain);
-  if (ch === "shepherd") {
-    cDraw.fillEllipse(x - S(11), y + S(8), S(8), S(10), coat.accentDark);
-    cDraw.fillEllipse(x + S(11), y + S(8), S(8), S(10), coat.accentDark);
+  if (nc === "dog") {
+    cDraw.fillEllipse(x - S(11), y + S(10), S(8), S(9), coat.accentDark);
+    cDraw.fillEllipse(x + S(11), y + S(10), S(8), S(9), coat.accentDark);
   }
   cDraw.fillEllipse(x, y + S(15), S(11), S(9), coat.belly);
   const headY = y - S(10);
-  if (ch === "bunny") {
+  if (nc === "bunny") {
     cDraw.fillEllipse(x - S(13), headY - S(28), S(7), S(18), coat.furMain);
     cDraw.fillEllipse(x - S(13), headY - S(26), S(3), S(11), coat.earInner);
     cDraw.fillEllipse(x + S(13), headY - S(28), S(7), S(18), coat.furMain);
     cDraw.fillEllipse(x + S(13), headY - S(26), S(3), S(11), coat.earInner);
-  } else if (ch === "shepherd") {
-    cDraw.fillTriangle(x - S(22), headY - S(7), x - S(8), headY - S(16), x - S(20), headY - S(42), coat.accentDark);
-    cDraw.fillTriangle(x - S(19), headY - S(10), x - S(10), headY - S(15), x - S(18), headY - S(34), coat.earInner);
-    cDraw.fillTriangle(x + S(22), headY - S(7), x + S(8), headY - S(16), x + S(20), headY - S(42), coat.accentDark);
-    cDraw.fillTriangle(x + S(19), headY - S(10), x + S(10), headY - S(15), x + S(18), headY - S(34), coat.earInner);
+  } else if (nc === "dog") {
+    cDraw.fillTriangle(x - S(21), headY - S(5), x - S(6), headY - S(15), x - S(18), headY - S(40), coat.accentDark);
+    cDraw.fillTriangle(x - S(18), headY - S(8), x - S(9), headY - S(14), x - S(17), headY - S(32), coat.earInner);
+    cDraw.fillTriangle(x + S(21), headY - S(5), x + S(6), headY - S(15), x + S(18), headY - S(40), coat.accentDark);
+    cDraw.fillTriangle(x + S(18), headY - S(8), x + S(9), headY - S(14), x + S(17), headY - S(32), coat.earInner);
+  } else if (nc === "kitty") {
+    cDraw.fillTriangle(x - S(20), headY - S(4), x - S(6), headY - S(14), x - S(18), headY - S(34), coat.furShadow);
+    cDraw.fillTriangle(x - S(17), headY - S(7), x - S(9), headY - S(13), x - S(16), headY - S(26), coat.earInner);
+    cDraw.fillTriangle(x + S(20), headY - S(4), x + S(6), headY - S(14), x + S(18), headY - S(34), coat.accentDark);
+    cDraw.fillTriangle(x + S(17), headY - S(7), x + S(9), headY - S(13), x + S(16), headY - S(26), coat.earInner);
   } else {
     cDraw.fillCircle(x - S(18), headY - S(16), S(8), coat.accentDark);
     cDraw.fillCircle(x - S(18), headY - S(16), S(5), coat.earInner);
@@ -3631,14 +4053,14 @@ function drawCharacterScaled(ch, themeKey, cx, cy, sc, pal, panicked, running, t
   }
   cDraw.fillEllipse(x, headY, S(25), S(20), coat.furMain);
   const fy = headY + S(2);
-  if (ch === "raccoon") {
+  if (nc === "raccoon") {
     cDraw.fillEllipse(x - S(9), fy, S(9), S(6), coat.accentDark);
     cDraw.fillEllipse(x + S(9), fy, S(9), S(6), coat.accentDark);
-  } else if (ch === "shepherd") {
-    cDraw.fillEllipse(x, fy + S(7), S(9), S(6), coat.accentDark);
+  } else if (nc === "dog") {
+    cDraw.fillEllipse(x, fy + S(7), S(9), S(6), coat.belly);
   }
   if (panicked) {
-    const ec = ch === "raccoon" ? WHITE : pal.eyeDark;
+    const ec = nc === "raccoon" ? WHITE : pal.eyeDark;
     cDraw.drawLine(x - S(11), fy - S(3), x - S(6), fy, ec);
     cDraw.drawLine(x - S(6), fy, x - S(11), fy + S(3), ec);
     cDraw.drawLine(x + S(11), fy - S(3), x + S(6), fy, ec);
@@ -3646,7 +4068,7 @@ function drawCharacterScaled(ch, themeKey, cx, cy, sc, pal, panicked, running, t
     cDraw.drawCircle(x, fy + S(7), Math.max(2, S(3)), pal.eyeDark);
   } else {
     const er = Math.max(2, S(4));
-    if (ch === "raccoon") {
+    if (nc === "raccoon") {
       cDraw.fillCircle(x - S(8), fy, er, WHITE);
       cDraw.fillCircle(x + S(8), fy, er, WHITE);
       cDraw.fillCircle(x - S(8), fy, Math.max(1, Math.trunc(er / 2)), pal.eyeDark);
@@ -3661,7 +4083,8 @@ function drawCharacterScaled(ch, themeKey, cx, cy, sc, pal, panicked, running, t
 }
 
 function drawCharacterVisitor(ch, vTheme, cx, baseY, vPal, vAcc, anim, mini) {
-  if (ch !== "bunny" && ch !== "raccoon" && ch !== "shepherd") {
+  const nc = normalizeChar(ch);
+  if (nc !== "bunny" && nc !== "raccoon" && nc !== "dog" && nc !== "kitty") {
     drawSproutVisitor(cx, baseY, vPal, vAcc, anim, mini);
     return;
   }
@@ -3679,24 +4102,25 @@ function drawCharacterVisitor(ch, vTheme, cx, baseY, vPal, vAcc, anim, mini) {
       isBirthday: false,
       isEaster: false,
     };
-    if (ch === "bunny") drawBunnyAwake(cx, baseY, vPal, vTheme, vAnim, null, true);
-    else if (ch === "shepherd") drawShepherdAwake(cx, baseY, vPal, vTheme, vAnim, null, true);
+    if (nc === "bunny") drawBunnyAwake(cx, baseY, vPal, vTheme, vAnim, null, true);
+    else if (nc === "dog") drawDogAwake(cx, baseY, vPal, vTheme, vAnim, null, true);
+    else if (nc === "kitty") drawKittyAwake(cx, baseY, vPal, vTheme, vAnim, null, true);
     else drawRaccoonAwake(cx, baseY, vPal, vTheme, vAnim, null, true);
     return;
   }
-  // ~0.78 scale buddy sprite matching drawSproutVisitor proportions (no overlap with host at x=56)
-  const coat = ch === "bunny" ? (BUNNY_COATS[vTheme] || BUNNY_COATS.classic)
-    : (ch === "shepherd" ? (SHEPHERD_COATS[vTheme] || SHEPHERD_COATS.classic) : (RACCOON_COATS[vTheme] || RACCOON_COATS.classic));
+  const coat = nc === "bunny" ? (BUNNY_COATS[vTheme] || BUNNY_COATS.classic)
+    : (nc === "dog" ? (DOG_COATS[vTheme] || DOG_COATS.classic)
+    : (nc === "kitty" ? (KITTY_COATS[vTheme] || KITTY_COATS.classic) : (RACCOON_COATS[vTheme] || RACCOON_COATS.classic)));
   const x = cx;
   const hop = Math.trunc(Math.abs(Math.sin(anim.tSec * 3.6 + 1.2)) * 4.0);
   const y = baseY - hop;
   cDraw.fillEllipse(cx, baseY + 26, 22, 6, vPal.mossDark);
-  if (ch === "raccoon") {
+  if (nc === "raccoon") {
     const sw = Math.trunc(Math.sin(anim.tSec * 2.8 + 1.1) * 3.0);
     cDraw.fillEllipse(x - 16, y + 14 + Math.trunc(sw / 3), 7, 5, coat.furMain);
     cDraw.fillEllipse(x - 21, y + 11 + Math.trunc(sw / 2), 7, 5, coat.accentDark);
     cDraw.fillEllipse(x - 26, y + 8 + sw, 6, 4, coat.furMain);
-  } else if (ch === "shepherd") {
+  } else if (nc === "dog" || nc === "kitty") {
     const sw = Math.trunc(Math.sin(anim.tSec * 4.2 + 1.1) * 3.0);
     cDraw.fillEllipse(x - 17, y + 13 + Math.trunc(sw / 3), 6, 4, coat.furMain);
     cDraw.fillEllipse(x - 24, y + 8 + sw, 6, 4, coat.accentDark);
@@ -3704,21 +4128,28 @@ function drawCharacterVisitor(ch, vTheme, cx, baseY, vPal, vAcc, anim, mini) {
     cDraw.fillCircle(x + 17, y + 14, 7, coat.furShadow);
     cDraw.fillCircle(x + 17, y + 13, 6, coat.belly);
   }
-  const pawCol = ch === "raccoon" ? coat.accentDark : coat.furShadow;
-  const armCol = ch === "raccoon" ? coat.accentDark : coat.furMain;
+  const pawCol = nc === "raccoon" ? coat.accentDark : coat.furShadow;
+  const armCol = nc === "raccoon" ? coat.accentDark : coat.furMain;
   cDraw.fillEllipse(x - 9, y + 23, 5, 4, pawCol);
   cDraw.fillEllipse(x + 9, y + 23, 5, 4, pawCol);
   cDraw.fillRoundRect(x - 16, y - 9, 32, 31, 12, coat.furShadow);
   cDraw.fillRoundRect(x - 15, y - 10, 30, 29, 11, coat.furMain);
-  if (ch === "shepherd") {
-    cDraw.fillEllipse(x - 9, y + 6, 7, 9, coat.accentDark);
-    cDraw.fillEllipse(x + 9, y + 6, 7, 9, coat.accentDark);
+  if (nc === "dog") {
+    cDraw.fillEllipse(x - 11, y + 12, 8, 8, coat.accentDark);
+    cDraw.fillEllipse(x + 11, y + 12, 8, 8, coat.accentDark);
+    cDraw.drawFastHLine(x - 11, y + 2, 22, [222, 76, 70]);
+    cDraw.drawFastHLine(x - 11, y + 3, 22, [222, 76, 70]);
+    cDraw.fillCircle(x, y + 5, 2, [254, 216, 98]);
+  } else if (nc === "kitty") {
+    cDraw.drawFastHLine(x - 10, y + 2, 20, [238, 114, 152]);
+    cDraw.drawFastHLine(x - 10, y + 3, 20, [238, 114, 152]);
+    cDraw.fillCircle(x, y + 5, 2, [254, 218, 96]);
   }
   cDraw.fillEllipse(x, y + 13, 9, 7, coat.belly);
   drawTintedArm(x - 12, y + 8, x - 19, y + 12, 4, armCol);
   drawTintedArm(x + 12, y + 8, x + 19, y + 12, 4, armCol);
   const headY = y - 10;
-  if (ch === "bunny") {
+  if (nc === "bunny") {
     const ew = Math.trunc(Math.sin(anim.tSec * 3.2 + 1.0) * 1.5);
     const earY = y - 34;
     cDraw.fillEllipse(x - 10 - ew, earY + 1, 7, 16, coat.furShadow);
@@ -3727,11 +4158,16 @@ function drawCharacterVisitor(ch, vTheme, cx, baseY, vPal, vAcc, anim, mini) {
     cDraw.fillEllipse(x + 10 + ew, earY + 1, 7, 16, coat.furShadow);
     cDraw.fillEllipse(x + 10 + ew, earY, 6, 15, coat.furMain);
     cDraw.fillEllipse(x + 10 + ew, earY + 2, 3, 10, coat.earInner);
-  } else if (ch === "shepherd") {
-    cDraw.fillTriangle(x - 19, headY - 6, x - 6, headY - 13, x - 17, headY - 36, coat.accentDark);
-    cDraw.fillTriangle(x - 17, headY - 8, x - 8, headY - 12, x - 16, headY - 29, coat.earInner);
-    cDraw.fillTriangle(x + 19, headY - 6, x + 6, headY - 13, x + 17, headY - 36, coat.accentDark);
-    cDraw.fillTriangle(x + 17, headY - 8, x + 8, headY - 12, x + 16, headY - 29, coat.earInner);
+  } else if (nc === "dog") {
+    cDraw.fillTriangle(x - 18, headY - 5, x - 5, headY - 13, x - 15, headY - 34, coat.accentDark);
+    cDraw.fillTriangle(x - 16, headY - 7, x - 7, headY - 12, x - 14, headY - 27, coat.earInner);
+    cDraw.fillTriangle(x + 18, headY - 5, x + 5, headY - 13, x + 15, headY - 34, coat.accentDark);
+    cDraw.fillTriangle(x + 16, headY - 7, x + 7, headY - 12, x + 14, headY - 27, coat.earInner);
+  } else if (nc === "kitty") {
+    cDraw.fillTriangle(x - 18, headY - 4, x - 5, headY - 12, x - 16, headY - 30, coat.furShadow);
+    cDraw.fillTriangle(x - 15, headY - 7, x - 8, headY - 12, x - 14, headY - 23, coat.earInner);
+    cDraw.fillTriangle(x + 18, headY - 4, x + 5, headY - 12, x + 16, headY - 30, coat.accentDark);
+    cDraw.fillTriangle(x + 15, headY - 7, x + 8, headY - 12, x + 14, headY - 23, coat.earInner);
   } else {
     cDraw.fillCircle(x - 14, headY - 14, 7, coat.accentDark);
     cDraw.fillCircle(x - 14, headY - 14, 4, coat.earInner);
@@ -3741,14 +4177,18 @@ function drawCharacterVisitor(ch, vTheme, cx, baseY, vPal, vAcc, anim, mini) {
   cDraw.fillEllipse(x, headY + 1, 22, 17, coat.furShadow);
   cDraw.fillEllipse(x, headY, 21, 16, coat.furMain);
   const fy = headY + 2;
-  if (ch === "raccoon") {
+  if (nc === "raccoon") {
     cDraw.fillEllipse(x - 8, fy, 8, 6, coat.accentDark);
     cDraw.fillEllipse(x + 8, fy, 8, 6, coat.accentDark);
     cDraw.fillRect(x - 4, fy - 3, 8, 5, coat.accentDark);
     cDraw.fillEllipse(x, fy + 6, 7, 4, coat.belly);
-  } else if (ch === "shepherd") {
-    cDraw.fillEllipse(x, headY - 8, 10, 6, coat.accentDark);
-    cDraw.fillEllipse(x, fy + 6, 7, 5, coat.accentDark);
+  } else if (nc === "dog") {
+    cDraw.fillTriangle(x - 8, headY - 14, x + 8, headY - 14, x, headY - 7, coat.accentDark);
+    cDraw.fillEllipse(x, fy + 6, 8, 5, coat.belly);
+  } else if (nc === "kitty") {
+    cDraw.fillEllipse(x + 9, headY - 8, 7, 6, coat.accentDark);
+    cDraw.drawFastHLine(x - 22, fy + 3, 6, coat.furShadow);
+    cDraw.drawFastHLine(x + 16, fy + 3, 6, coat.furShadow);
   }
   if (vAcc && vAcc !== "none") {
     drawAccessory(x, headY + 3, vAcc, vPal, anim.tSec);
@@ -3756,12 +4196,12 @@ function drawCharacterVisitor(ch, vTheme, cx, baseY, vPal, vAcc, anim, mini) {
   cDraw.fillEllipse(x - 11, fy + 4, 3, 2, vPal.blush);
   cDraw.fillEllipse(x + 11, fy + 4, 3, 2, vPal.blush);
   if (anim.isHappy) {
-    const ec = ch === "raccoon" ? WHITE : vPal.eyeDark;
+    const ec = nc === "raccoon" ? WHITE : vPal.eyeDark;
     cDraw.drawLine(x - 10, fy + 1, x - 7, fy - 2, ec);
     cDraw.drawLine(x - 7, fy - 2, x - 4, fy + 1, ec);
     cDraw.drawLine(x + 4, fy + 1, x + 7, fy - 2, ec);
     cDraw.drawLine(x + 7, fy - 2, x + 10, fy + 1, ec);
-  } else if (ch === "raccoon") {
+  } else if (nc === "raccoon") {
     cDraw.fillCircle(x - 7, fy, 4, WHITE);
     cDraw.fillCircle(x + 7, fy, 4, WHITE);
     cDraw.fillCircle(x - 7, fy, 2, vPal.eyeDark);
@@ -3772,7 +4212,7 @@ function drawCharacterVisitor(ch, vTheme, cx, baseY, vPal, vAcc, anim, mini) {
     cDraw.drawPixel(x - 8, fy - 1, WHITE);
     cDraw.drawPixel(x + 6, fy - 1, WHITE);
   }
-  cDraw.fillEllipse(x, fy + 4, 2, 1, ch === "raccoon" ? coat.accentDark : coat.earInner);
+  cDraw.fillEllipse(x, fy + 4, 2, 1, (nc === "raccoon" || nc === "dog") ? coat.accentDark : coat.earInner);
   cDraw.drawFastHLine(x - 3, fy + 6, 6, vPal.eyeDark);
 }
 
@@ -4022,8 +4462,10 @@ function drawPetScene(d, pal, anim, nowMs) {
       drawBunnyCarrotAvalanche(78, 172, pal, myTheme, anim, d);
     } else if (anim.treatKind === 5 && myChar === "raccoon") {
       drawRaccoonTrashcanDive(60, 204, pal, myTheme, anim, d);
-    } else if (anim.treatKind === 5 && myChar === "shepherd") {
-      drawShepherdTennisFetch(78, 172, pal, myTheme, anim, d);
+    } else if (anim.treatKind === 5 && (myChar === "dog" || myChar === "shepherd")) {
+      drawDogTennisFetch(78, 172, pal, myTheme, anim, d);
+    } else if (anim.treatKind === 5 && myChar === "kitty") {
+      drawKittyYarnChase(78, 172, pal, myTheme, anim, d);
     } else if (anim.treatKind === 5 && myChar === "sprout") {
       drawSproutFairyRing(78, 172, pal, anim, d);
     } else if (anim.treatKind === 4) {
@@ -4034,11 +4476,53 @@ function drawPetScene(d, pal, anim, nowMs) {
       }
       drawCharacterAwake(myChar, myTheme, zx, 172, pal, anim, d, false);
     } else {
-      drawCharacterAwake(myChar, myTheme, 78, 172, pal, anim, d, false);
+      const standX = anim.toyActive
+        ? Math.max(38, Math.min(202, Math.round(anim.toyX)))
+        : Math.max(40, Math.min(134, 78 + (anim.tiltShiftX || 0)));
+      if (anim.isTumbling) {
+        const dir = anim.tumbleDir >= 0 ? 1 : -1;
+        const tx = Math.max(36, Math.min(204, 78 + dir * Math.trunc(Math.abs(Math.sin(anim.tSec * 4.2)) * 56)));
+        const ty = 180 - Math.trunc(Math.abs(Math.sin(anim.tSec * 10.0)) * 14);
+        for (let di = 1; di <= 3; di++) {
+          cDraw.fillCircle(Math.max(14, Math.min(226, tx - dir * di * 14)), 204 - (di % 2) * 4, 6 - di, [234, 230, 212]);
+        }
+        drawCharacterScaled(myChar, myTheme, tx, ty, 0.86, pal, true, true, anim.tSec);
+      } else {
+        drawCharacterAwake(myChar, myTheme, standX, 172, pal, anim, d, false);
+        if (anim.toyActive) {
+          const tx = Math.max(18, Math.min(222, Math.round(anim.toyX)));
+          cDraw.fillEllipse(tx, 212, 8, 3, [48, 82, 56]);
+          if (myChar === "bunny") {
+            cDraw.fillEllipse(tx, 204, 8, 5, [242, 128, 44]);
+            cDraw.fillCircle(tx + 7, 203, 3, [94, 192, 82]);
+          } else if (myChar === "raccoon") {
+            cDraw.fillCircle(tx, 204, 7, [214, 166, 104]);
+            cDraw.fillCircle(tx - 2, 202, 1.5, [74, 46, 30]);
+            cDraw.fillCircle(tx + 2, 205, 1.5, [74, 46, 30]);
+          } else if (myChar === "dog" || myChar === "shepherd") {
+            cDraw.fillCircle(tx, 204, 7, [198, 238, 64]);
+            cDraw.drawLine(tx - 4, 200, tx + 4, 208, WHITE);
+          } else if (myChar === "kitty") {
+            drawYarnBall(tx, 204);
+          } else {
+            cDraw.fillCircle(tx, 204, 7, [216, 68, 92]);
+            cDraw.fillEllipse(tx, 198, 4, 2, [104, 194, 92]);
+          }
+        }
+      }
+      if (anim.isDizzy) {
+        drawDizzyStars(standX, 116, anim.tSec);
+      }
+      if (anim.isCurious) {
+        const by = 118 - Math.trunc(Math.abs(Math.sin(anim.tSec * 7.0)) * 5);
+        cDraw.fillRoundRect(standX + 15, by - 12, 22, 22, 8, [254, 246, 228]);
+        cDraw.drawRoundRect(standX + 15, by - 12, 22, 22, 8, [216, 108, 72]);
+        cDraw.drawText("?", standX + 26, by - 1, [198, 74, 52], 14, "700", "center", "middle");
+      }
       if (anim.treatKind === 1) {
         for (let si = 0; si < 8; si++) {
           const ang = anim.tSec * 3.0 + si * 0.7854;
-          const sx2 = 78 + Math.trunc(Math.cos(ang) * 50.0);
+          const sx2 = standX + Math.trunc(Math.cos(ang) * 50.0);
           const sy2 = 158 + Math.trunc(Math.sin(ang) * 34.0);
           const sc = (si % 2 === 0) ? [255, 236, 128] : [255, 168, 206];
           cDraw.fillCircle(sx2, sy2, 2, sc);
@@ -4046,8 +4530,25 @@ function drawPetScene(d, pal, anim, nowMs) {
           cDraw.drawPixel(sx2 + 3, sy2, WHITE);
         }
       } else if (anim.treatKind === 2) {
-        drawCharacterAwake(myChar, myTheme, 126, 198, pal, anim, d, true);
+        drawCharacterAwake(myChar, myTheme, Math.max(88, Math.min(162, standX + 48)), 198, pal, anim, d, true);
       }
+    }
+  } else if (anim.isCurious) {
+    const by = 142 - Math.trunc(Math.abs(Math.sin(anim.tSec * 7.0)) * 5);
+    cDraw.fillRoundRect(167, by - 12, 22, 22, 8, [254, 246, 228]);
+    cDraw.drawRoundRect(167, by - 12, 22, 22, 8, [216, 108, 72]);
+    cDraw.drawText("?", 178, by - 1, [198, 74, 52], 14, "700", "center", "middle");
+  }
+
+  if (anim.isSnowglobe) {
+    const sgCols = [[255, 242, 148], [255, 186, 214], [168, 232, 255], [255, 252, 240]];
+    for (let i = 0; i < 22; i++) {
+      const ang = anim.tSec * (2.6 + (i % 4) * 0.45) + i * 0.62;
+      const rad = 28 + ((i * 19) % 92) + Math.sin(anim.tSec * 3.1 + i) * 10;
+      const px = 120 + Math.trunc(Math.cos(ang) * rad);
+      const py = 122 + Math.trunc(Math.sin(ang) * rad * 0.85);
+      if (px < 4 || px > 236 || py < 28 || py > 234) continue;
+      cDraw.fillCircle(px, py, (i % 3 === 0) ? 2 : 1.2, (anim.isSnowy || anim.isDecember) ? WHITE : sgCols[i % 4]);
     }
   }
 
@@ -4352,7 +4853,11 @@ function drawClockScene(d, pal, anim, nowMs, nowDate) {
     const vAcc = resolveActiveAccessory(d.peer_acc || "none", nowDate.getFullYear(), d.month || 1, d.day || 1);
     drawCharacterVisitor(d.peer_character || "sprout", vTheme, 146, 208, vPal, vAcc, anim, true);
   } else {
-    drawCharacterAwake(d.character || "sprout", d.theme || "classic", 120, 208, pal, anim, d, true);
+    const miniX = Math.max(82, Math.min(158, 120 + (anim.tiltShiftX || 0)));
+    drawCharacterAwake(d.character || "sprout", d.theme || "classic", miniX, 208, pal, anim, d, true);
+    if (anim.isDizzy) {
+      drawDizzyStars(miniX, 176, anim.tSec);
+    }
   }
 
   // Hearts & speech bubble still work in Clock mode
@@ -4368,7 +4873,20 @@ function drawClockScene(d, pal, anim, nowMs, nowDate) {
   drawPairingBadge(d, pal);
 }
 
-function drawPotionJar(cx, baseY, label, pct, liqCol, liqHi, tSec, phaseIdx) {
+function drawDizzyStars(cx, cy, tSec) {
+  const starCols = [[255, 232, 112], [255, 196, 126], [255, 248, 178]];
+  for (let i = 0; i < 3; i++) {
+    const ang = tSec * 5.2 + i * 2.0944;
+    const sx = cx + Math.trunc(Math.cos(ang) * 20.0);
+    const sy = cy + Math.trunc(Math.sin(ang) * 6.0);
+    const col = starCols[i];
+    cDraw.fillCircle(sx, sy, 2, col);
+    cDraw.drawFastHLine(sx - 4, sy, 9, col);
+    cDraw.drawFastVLine(sx, sy - 4, 9, col);
+  }
+}
+
+function drawPotionJar(cx, baseY, label, pct, liqCol, liqHi, tSec, phaseIdx, tiltX = 0.0, sloshing = false) {
   const clamped = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
   const bw = 46, bh = 74;
   const bx = cx - Math.trunc(bw / 2);
@@ -4381,10 +4899,20 @@ function drawPotionJar(cx, baseY, label, pct, liqCol, liqHi, tSec, phaseIdx) {
     const fillH = Math.max(5, Math.trunc((maxFill * clamped) / 100));
     const fy = baseY - 4 - fillH;
     cDraw.fillRoundRect(bx + 4, fy, bw - 8, fillH, 8, liqCol);
-    cDraw.fillRect(bx + 5, fy, bw - 10, 4, liqHi);
+    const slosh = Math.round(tiltX * 5.0) + (sloshing ? Math.trunc(Math.sin(tSec * 14.0 + phaseIdx) * 3.0) : 0);
+    if (slosh === 0) {
+      cDraw.fillRect(bx + 5, fy, bw - 10, 4, liqHi);
+    } else {
+      const yL = Math.max(by + 4, Math.min(baseY - 6, fy - slosh));
+      const yR = Math.max(by + 4, Math.min(baseY - 6, fy + slosh));
+      for (let k = 0; k < 4; k++) {
+        cDraw.drawLine(bx + 5, yL + k, bx + bw - 6, yR + k, liqHi);
+      }
+    }
+    const bubSpeed = sloshing ? 1.45 : (0.55 + Math.abs(tiltX) * 0.45);
     for (let i = 0; i < 2; i++) {
-      const bp = (tSec * (0.55 + 0.15 * i) + phaseIdx * 0.37 + i * 0.5) % 1.0;
-      const bpx = cx - 8 + i * 16 + Math.trunc(Math.sin(bp * 6.0 + i) * 3.0);
+      const bp = (tSec * (bubSpeed + 0.15 * i) + phaseIdx * 0.37 + i * 0.5) % 1.0;
+      const bpx = Math.max(bx + 7, Math.min(bx + bw - 8, cx - 8 + i * 16 + Math.trunc(Math.sin(bp * 6.0 + i) * 3.0) + Math.trunc(tiltX * 4.0)));
       const bpy = (baseY - 8) - Math.trunc(bp * Math.max(4, fillH - 8));
       cDraw.fillCircle(bpx, bpy, 2, liqHi);
     }
@@ -4415,9 +4943,9 @@ function drawPotionsScene(d, pal, anim, nowMs) {
   const gpu = (d.gpu_pct !== undefined) ? Number(d.gpu_pct) : Number(sys.gpu ?? -1);
   cDraw.fillRoundRect(12, 146, 216, 20, 5, [116, 74, 46]);
   cDraw.fillRoundRect(12, 146, 216, 4, 2, [168, 118, 78]);
-  drawPotionJar(48, 146, "CPU", cpu, [214, 76, 86], [252, 152, 156], anim.tSec, 0);
-  drawPotionJar(120, 146, "RAM", ram, [74, 178, 118], [152, 232, 178], anim.tSec, 1);
-  drawPotionJar(192, 146, "GPU", gpu, [152, 108, 224], [208, 182, 250], anim.tSec, 2);
+  drawPotionJar(48, 146, "CPU", cpu, [214, 76, 86], [252, 152, 156], anim.tSec, 0, anim.imuTiltX || 0, Boolean(anim.isDizzy));
+  drawPotionJar(120, 146, "RAM", ram, [74, 178, 118], [152, 232, 178], anim.tSec, 1, anim.imuTiltX || 0, Boolean(anim.isDizzy));
+  drawPotionJar(192, 146, "GPU", gpu, [152, 108, 224], [208, 182, 250], anim.tSec, 2, anim.imuTiltX || 0, Boolean(anim.isDizzy));
   cDraw.fillEllipse(120, 234, 150, 34, pal.hillBack);
   cDraw.fillEllipse(120, 240, 155, 28, pal.hillFront);
   if (d.visit_state === "away") {
@@ -4429,7 +4957,11 @@ function drawPotionsScene(d, pal, anim, nowMs) {
     const vAcc = resolveActiveAccessory(d.peer_acc || "none", new Date().getFullYear(), d.month || 1, d.day || 1);
     drawCharacterVisitor(d.peer_character || "sprout", vTheme, 146, 208, vPal, vAcc, anim, true);
   } else {
-    drawCharacterAwake(d.character || "sprout", d.theme || "classic", 120, 208, pal, anim, d, true);
+    const miniX = Math.max(82, Math.min(158, 120 + (anim.tiltShiftX || 0)));
+    drawCharacterAwake(d.character || "sprout", d.theme || "classic", miniX, 208, pal, anim, d, true);
+    if (anim.isDizzy) {
+      drawDizzyStars(miniX, 176, anim.tSec);
+    }
   }
   const kRainbow = [[248, 114, 132], [254, 214, 108], [132, 224, 146], [126, 206, 250], [214, 158, 250]];
   for (let i = 0; i < localHearts.length; i++) {
@@ -4494,7 +5026,7 @@ const _OFFLINE_SAFE_METHODS = new Set([
   "scan_cubes", "refresh_neighbors", "start_pairing", "confirm_pairing", "cancel_pairing",
   "unpair_cube", "usb_reset_pairing", "ota_update_legacy",
   "set_manual_ip", "check_updates", "install_app_update", "refresh_usb_ports",
-  "flash_cube_first_time", "ota_update_firmware", "scan_wifi", "lookup_and_set_location",
+  "flash_cube_first_time", "ota_update_firmware", "set_firmware_variant", "scan_wifi", "lookup_and_set_location",
   "refresh_weather", "add_reminder", "toggle_reminder", "delete_reminder",
   "save_nudge_settings",
 ]);
@@ -4587,11 +5119,13 @@ function wireEvents() {
     const fb = document.getElementById("wifiFeedback");
     btnDrawer.disabled = true;
     btnTab.disabled = true;
-    const progMsg = "Beaming latest firmware to Sprout over Wi-Fi (~15s)...";
+    const chosenVar = state.firmware_variant || "standard";
+    const varLabel = chosenVar === "sensors" ? "Beeper + MPU-6050 Mod" : "Standard";
+    const progMsg = `Beaming ${varLabel} firmware to Sprout over Wi-Fi (~15s)...`;
     statusMsg.textContent = progMsg;
     fb.textContent = progMsg;
     try {
-      const res = await apiCall("ota_update_firmware");
+      const res = await apiCall("ota_update_firmware", chosenVar);
       if (res && res.ok) {
         const msg = res.ota_message || "Sprout updated wirelessly!";
         statusMsg.textContent = msg;
@@ -4638,23 +5172,23 @@ function wireEvents() {
   };
   document.getElementById("btnPet").addEventListener("click", doPet);
   document.getElementById("btnTreat").addEventListener("click", async () => {
-    const ch = state.device.character || "sprout";
+    const ch = normalizeChar(state.device.character);
     const treatCount = 5;
     const nextKind = ((Number(state.device.treats || 0)) % treatCount) + 1;
     const now = performance.now();
     localTreatKind = nextKind;
     localTreatStart = now;
-    localTreatUntil = now + (nextKind === 5 ? (ch === "shepherd" ? 9500 : 9000) : 8500);
+    localTreatUntil = now + (nextKind === 5 ? ((ch === "dog" || ch === "kitty") ? 9500 : 9000) : 8500);
     spawnPreviewHearts(6);
     const res = await apiCall("give_treat");
     const kind = Number((res && res.device && res.device.treat_kind) || nextKind);
     localTreatKind = kind;
     const msgs = {
-      1: ch === "bunny" ? "Carrot magic! Shimmering sparkles!" : (ch === "raccoon" ? "Cookie magic! Shimmering sparkles!" : (ch === "shepherd" ? "Arf! Bone treat magic!" : "Berry magic! Shimmering sparkles!")),
-      2: ch === "bunny" ? "Surprise! A mini Bunny hopped in!" : (ch === "raccoon" ? "Surprise! A mini Raccoon appeared!" : (ch === "shepherd" ? "Surprise! A mini Pup trotted in!" : "Surprise! A mini Sprout popped up!")),
-      3: ch === "shepherd" ? "Rainbow bone magic!" : "Surprise! Rainbow & butterflies!",
-      4: ch === "shepherd" ? "Puppy zoomies! Woof!" : "Surprise! Sugar zoomies!",
-      5: ch === "bunny" ? "Carrot avalanche! Hehe!" : (ch === "raccoon" ? "Trashcan jackpot! Apple core!" : (ch === "shepherd" ? "Fetch time! Tennis ball!" : "Fairy ring magic! Glowy!")),
+      1: ch === "bunny" ? "Carrot magic! Shimmering sparkles!" : (ch === "raccoon" ? "Cookie magic! Shimmering sparkles!" : (ch === "dog" ? "Arf! Bone treat magic!" : (ch === "kitty" ? "Mew! Fishy treat magic!" : "Berry magic! Shimmering sparkles!"))),
+      2: ch === "bunny" ? "Surprise! A mini Bunny hopped in!" : (ch === "raccoon" ? "Surprise! A mini Raccoon appeared!" : (ch === "dog" ? "Surprise! A mini Pup trotted in!" : (ch === "kitty" ? "Surprise! A mini Kitten padded in!" : "Surprise! A mini Sprout popped up!"))),
+      3: ch === "dog" ? "Rainbow bone magic!" : (ch === "kitty" ? "Rainbow fishy magic!" : "Surprise! Rainbow & butterflies!"),
+      4: ch === "dog" ? "Puppy zoomies! Woof!" : (ch === "kitty" ? "3 AM Kitty zoomies! Mew!" : "Surprise! Sugar zoomies!"),
+      5: ch === "bunny" ? "Carrot avalanche! Hehe!" : (ch === "raccoon" ? "Trashcan jackpot! Apple core!" : (ch === "dog" ? "Fetch time! Tennis ball!" : (ch === "kitty" ? "Yarn ball chase! Purr!" : "Fairy ring magic! Glowy!"))),
     };
     showToast(msgs[kind] || "Yum! Treat surprise!");
   });
@@ -4932,9 +5466,11 @@ function wireEvents() {
     const fb = document.getElementById("flashFeedback");
     if (!port) { fb.textContent = "Connect your NM-TV-1.54 cube via USB-C and refresh ports first."; return; }
     btn.disabled = true;
-    fb.textContent = `Flashing Sprout onto ${port} (keep cable connected, ~20s)...`;
+    const chosenVar = state.firmware_variant || "standard";
+    const varLabel = chosenVar === "sensors" ? "Beeper + MPU-6050 Mod" : "Standard";
+    fb.textContent = `Flashing Sprout (${varLabel}) onto ${port} (keep cable connected, ~20s)...`;
     try {
-      const res = await apiCall("flash_cube_first_time", port, true);
+      const res = await apiCall("flash_cube_first_time", port, true, chosenVar);
       if (res && res.ok) {
         fb.textContent = res.message || "Flashed cleanly! Cube is rebooting now.";
         showToast("Sprout flashed onto cube!");
@@ -5033,6 +5569,444 @@ function wireEvents() {
   });
   document.querySelectorAll("#tempUnitGroup button").forEach((btn) => {
     btn.addEventListener("click", () => apiCall("set_units", Boolean(state.device.use_24h), btn.dataset.cel === "true"));
+  });
+
+  // Firmware Option selector (Standard vs Beeper + MPU-6050 Mod)
+  document.querySelectorAll("#fwVariantGroup button").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const v = btn.dataset.fwvar || "standard";
+      await apiCall("set_firmware_variant", v);
+      showToast(v === "sensors" ? "Selected: Beeper + MPU-6050 Mod firmware" : "Selected: Standard stock firmware");
+    });
+  });
+
+  // Maker Hardware Mods: Cozy Kawaii Beeper, Quick Silence, Sing & MPU-6050 Motion controls
+  const pushBuzzer = async (styleOverride = null) => {
+    const style = styleOverride || state.device.buzzer_style || "cozy";
+    const quiet = document.getElementById("chkBuzzerQuiet").checked;
+    const muted = Boolean(document.getElementById("chkBuzzerMuted")?.checked);
+    const hourly = Boolean(document.getElementById("chkBuzzerHourly")?.checked);
+    await apiCall("set_buzzer_settings", "tone", style, quiet, muted, hourly);
+  };
+  const toggleBuzzerMute = async () => {
+    const curMuted = Boolean(state.device.buzzer_muted);
+    const nextMuted = !curMuted;
+    await apiCall("set_buzzer_muted", nextMuted);
+    showToast(nextMuted ? "Cube beeper silenced!" : "Cube beeper sound restored!");
+  };
+  document.getElementById("btnTopMute").addEventListener("click", toggleBuzzerMute);
+  document.getElementById("btnQuickMute").addEventListener("click", toggleBuzzerMute);
+  document.getElementById("btnSing").addEventListener("click", async () => {
+    spawnPreviewHearts(5);
+    await apiCall("sing_sprout");
+    showToast("Playing cute buddy song!");
+  });
+  document.querySelectorAll("#buzzerStyleGroup button").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await pushBuzzer(btn.dataset.bzstyle);
+      await apiCall("test_buzzer", "pat");
+      showToast(`Volume: ${btn.textContent.trim()}`);
+    });
+  });
+  document.getElementById("chkBuzzerQuiet").addEventListener("change", () => pushBuzzer(null));
+  document.getElementById("chkBuzzerMuted").addEventListener("change", async (e) => {
+    await apiCall("set_buzzer_muted", e.target.checked);
+    showToast(e.target.checked ? "Cube beeper silenced!" : "Cube beeper sound restored!");
+  });
+  document.getElementById("chkBuzzerHourly").addEventListener("change", async () => {
+    await pushBuzzer(null);
+    showToast(document.getElementById("chkBuzzerHourly").checked ? "Top-of-hour retro watch pip enabled!" : "Hourly pip turned off");
+  });
+  document.querySelectorAll(".btn-test-chirp").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await apiCall("test_buzzer", btn.dataset.sound || "pat");
+      showToast(`Played ${btn.textContent.trim()} on cube!`);
+    });
+  });
+
+  // Closable Customize Buddy & Settings Popup Modals
+  const customizeModal = document.getElementById("customizeModal");
+  const settingsModal = document.getElementById("settingsModal");
+
+  const openCustomizeModal = (tabName = "wardrobe") => {
+    document.querySelectorAll("#customizeModalTabs .sheet-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.ctab === tabName);
+    });
+    document.querySelectorAll("#customizeModal .sheet-panel").forEach((p) => {
+      p.classList.toggle("active", p.id === `ctab-${tabName}`);
+    });
+    customizeModal.classList.remove("hidden");
+  };
+  const closeCustomizeModal = () => customizeModal.classList.add("hidden");
+
+  const openSettingsModal = (tabName = "display") => {
+    document.querySelectorAll("#settingsModalTabs .sheet-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.stab === tabName);
+    });
+    document.querySelectorAll("#settingsModal .sheet-panel").forEach((p) => {
+      p.classList.toggle("active", p.id === `stab-${tabName}`);
+    });
+    settingsModal.classList.remove("hidden");
+  };
+  const closeSettingsModal = () => settingsModal.classList.add("hidden");
+
+  document.getElementById("btnOpenCustomize").addEventListener("click", () => openCustomizeModal("wardrobe"));
+  document.getElementById("btnCloseCustomize").addEventListener("click", closeCustomizeModal);
+  document.getElementById("btnDoneCustomize").addEventListener("click", closeCustomizeModal);
+  customizeModal.addEventListener("click", (e) => { if (e.target === customizeModal) closeCustomizeModal(); });
+  document.querySelectorAll("#customizeModalTabs .sheet-tab").forEach((b) => {
+    b.addEventListener("click", () => openCustomizeModal(b.dataset.ctab));
+  });
+
+  document.getElementById("btnOpenSettings").addEventListener("click", () => openSettingsModal("display"));
+  document.getElementById("btnShortcutMods").addEventListener("click", () => openSettingsModal("hardware"));
+  document.getElementById("btnShortcutConnect").addEventListener("click", () => openSettingsModal("connect"));
+  document.getElementById("btnCloseSettings").addEventListener("click", closeSettingsModal);
+  document.getElementById("btnDoneSettings").addEventListener("click", closeSettingsModal);
+  settingsModal.addEventListener("click", (e) => { if (e.target === settingsModal) closeSettingsModal(); });
+  document.querySelectorAll("#settingsModalTabs .sheet-tab").forEach((b) => {
+    b.addEventListener("click", () => openSettingsModal(b.dataset.stab));
+  });
+
+  const pushImu = () => apiCall(
+    "set_imu_settings",
+    document.getElementById("chkImuEnabled").checked,
+    document.getElementById("chkImuShake").checked,
+    document.getElementById("chkImuFlipSleep").checked,
+    document.getElementById("chkImuAutoRot").checked,
+    document.getElementById("chkImuInvert").checked,
+    document.getElementById("chkImuRollToy").checked,
+    document.getElementById("chkImuKnock").checked
+  );
+  ["chkImuEnabled", "chkImuRollToy", "chkImuShake", "chkImuKnock", "chkImuFlipSleep", "chkImuAutoRot", "chkImuInvert"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", pushImu);
+  });
+
+  // Guided 3-Step Animated Accelerometer Calibration Modal
+  const calState = {
+    open: false,
+    step: 1,
+    pct: 0,
+    steady: false,
+    tiltX: 0,
+    tiltY: 0,
+    smoothRoll: 0,
+    smoothPitch: 0,
+    pollTimer: null,
+    rafId: 0,
+    pollBusy: false,
+  };
+
+  function draw3dSproutCube(c2d, cx, cy, rollRad, pitchRad) {
+    // Simple software 3D cube vertices (width=66, height=66, depth=48)
+    const hw = 33, hh = 33, hd = 24;
+    const verts = [
+      [-hw, -hh,  hd], [ hw, -hh,  hd], [ hw,  hh,  hd], [-hw,  hh,  hd], // 0..3 Front
+      [-hw, -hh, -hd], [ hw, -hh, -hd], [ hw,  hh, -hd], [-hw,  hh, -hd], // 4..7 Back
+    ];
+    const cr = Math.cos(rollRad), sr = Math.sin(rollRad);
+    const cp = Math.cos(pitchRad), sp = Math.sin(pitchRad);
+    const cyaw = Math.cos(0.24), syaw = Math.sin(0.24);
+    const proj = (pt) => {
+      let [x, y, z] = pt;
+      // Roll around Z (left/right tilt)
+      const x1 = x * cr - y * sr;
+      const y1 = x * sr + y * cr;
+      // Pitch around X (forward/back tilt)
+      const y2 = y1 * cp - z * sp;
+      const z2 = y1 * sp + z * cp;
+      // Slight cozy 3/4 view yaw
+      const x3 = x1 * cyaw + z2 * syaw;
+      const z3 = -x1 * syaw + z2 * cyaw;
+      const persp = 260 / (260 - z3);
+      return [cx + x3 * persp, cy + y2 * persp, z3];
+    };
+    const p = verts.map(proj);
+    const faces = [
+      { idx: [4, 5, 6, 7], col: "#b58619", name: "back" },
+      { idx: [0, 4, 7, 3], col: "#c9971d", name: "left" },
+      { idx: [1, 5, 6, 2], col: "#e0ad26", name: "right" },
+      { idx: [3, 2, 6, 7], col: "#a87b16", name: "bottom" },
+      { idx: [0, 1, 5, 4], col: "#ffe278", name: "top" },
+      { idx: [0, 1, 2, 3], col: "#f5c83b", name: "front" },
+    ];
+    faces.forEach((f) => {
+      f.zAvg = (p[f.idx[0]][2] + p[f.idx[1]][2] + p[f.idx[2]][2] + p[f.idx[3]][2]) * 0.25;
+    });
+    faces.sort((a, b) => a.zAvg - b.zAvg);
+
+    const drawPoly = (pts, fill, stroke) => {
+      c2d.beginPath();
+      c2d.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) c2d.lineTo(pts[i][0], pts[i][1]);
+      c2d.closePath();
+      c2d.fillStyle = fill;
+      c2d.fill();
+      if (stroke) {
+        c2d.strokeStyle = stroke;
+        c2d.lineWidth = 1.5;
+        c2d.lineJoin = "round";
+        c2d.stroke();
+      }
+    };
+
+    const lerpFront = (u, v) => {
+      const x = -hw + u * (hw * 2);
+      const y = -hh + v * (hh * 2);
+      return proj([x, y, hd + 0.5]);
+    };
+
+    for (const f of faces) {
+      drawPoly(f.idx.map((i) => p[i]), f.col, "#8b6410");
+      if (f.name === "front") {
+        // Dark screen bezel + meadow screen + tiny Sprout silhouette
+        drawPoly([lerpFront(0.14, 0.14), lerpFront(0.86, 0.14), lerpFront(0.86, 0.86), lerpFront(0.14, 0.86)], "#1e2523", "#111615");
+        drawPoly([lerpFront(0.20, 0.20), lerpFront(0.80, 0.20), lerpFront(0.80, 0.80), lerpFront(0.20, 0.80)], "#63a987", null);
+        // Cute mini Sprout stem + red cap projected onto front screen
+        const spCenter = lerpFront(0.50, 0.62);
+        const capCenter = lerpFront(0.50, 0.45);
+        c2d.fillStyle = "#faf0dc";
+        c2d.beginPath();
+        c2d.arc(spCenter[0], spCenter[1], 7, 0, Math.PI * 2);
+        c2d.fill();
+        c2d.fillStyle = "#df5a47";
+        c2d.beginPath();
+        c2d.ellipse(capCenter[0], capCenter[1], 11, 6.5, rollRad, 0, Math.PI * 2);
+        c2d.fill();
+        c2d.fillStyle = "#fff4df";
+        c2d.beginPath();
+        c2d.arc(capCenter[0] - 4, capCenter[1] - 1, 2, 0, Math.PI * 2);
+        c2d.arc(capCenter[0] + 4, capCenter[1] - 1, 2, 0, Math.PI * 2);
+        c2d.fill();
+      }
+    }
+  }
+
+  function renderCalCanvas(nowMs) {
+    if (!calState.open) return;
+    const cv = document.getElementById("imuCalCanvas");
+    if (!cv) return;
+    const c2d = cv.getContext("2d");
+    const W = cv.width, H = cv.height;
+    const t = nowMs * 0.001;
+    c2d.clearRect(0, 0, W, H);
+
+    const cx = W * 0.5;
+    const cy = H * 0.52;
+
+    // Circular progress ring behind the yellow cube
+    const ringR = 76;
+    c2d.beginPath();
+    c2d.arc(cx, cy, ringR, 0, Math.PI * 2);
+    c2d.strokeStyle = "rgba(140, 168, 152, 0.22)";
+    c2d.lineWidth = 6;
+    c2d.stroke();
+
+    const pctFrac = calState.step === 4 ? 1.0 : Math.max(0, Math.min(1, calState.pct / 100));
+    if (pctFrac > 0.01) {
+      c2d.beginPath();
+      c2d.arc(cx, cy, ringR, -Math.PI * 0.5, -Math.PI * 0.5 + pctFrac * Math.PI * 2);
+      c2d.strokeStyle = (calState.step === 4 || calState.steady) ? "#78c882" : "#f5c83b";
+      c2d.lineWidth = 6;
+      c2d.lineCap = "round";
+      c2d.stroke();
+    }
+
+    // Soft desk shadow line for step 1
+    if (calState.step === 1) {
+      c2d.strokeStyle = "rgba(150, 185, 160, 0.45)";
+      c2d.lineWidth = 2;
+      c2d.beginPath();
+      c2d.moveTo(cx - 58, cy + 44);
+      c2d.lineTo(cx + 58, cy + 44);
+      c2d.stroke();
+    }
+
+    // Compute animated guide angles or live Step 4 mirror angles
+    let targetRoll = 0;
+    let targetPitch = 0.08;
+    if (calState.step === 1) {
+      targetRoll = Math.sin(t * 2.0) * 0.03;
+      targetPitch = 0.10;
+    } else if (calState.step === 2) {
+      const wave = 0.5 - 0.5 * Math.cos(t * 2.6);
+      targetRoll = -(0.12 + wave * 0.68); // Smoothly tilts left ~45 deg
+      targetPitch = 0.08;
+    } else if (calState.step === 3) {
+      const wave = 0.5 - 0.5 * Math.cos(t * 2.6);
+      targetRoll = 0;
+      targetPitch = 0.10 + wave * 0.72; // Smoothly pitches forward so top face shows
+    } else {
+      targetRoll = Math.max(-0.9, Math.min(0.9, calState.tiltX * 0.85));
+      targetPitch = Math.max(-0.85, Math.min(0.85, calState.tiltY * 0.78));
+    }
+
+    calState.smoothRoll += (targetRoll - calState.smoothRoll) * 0.18;
+    calState.smoothPitch += (targetPitch - calState.smoothPitch) * 0.18;
+
+    draw3dSproutCube(c2d, cx, cy, calState.smoothRoll, calState.smoothPitch);
+
+    // Clear animated directional arrow guide for Steps 2 & 3
+    if (calState.step === 2) {
+      const shift = Math.abs(Math.sin(t * 3.5)) * 7;
+      const ax = 26 - shift;
+      c2d.fillStyle = "#78c882";
+      c2d.beginPath();
+      c2d.moveTo(ax, cy);
+      c2d.lineTo(ax + 14, cy - 10);
+      c2d.lineTo(ax + 14, cy - 4);
+      c2d.lineTo(ax + 26, cy - 4);
+      c2d.lineTo(ax + 26, cy + 4);
+      c2d.lineTo(ax + 14, cy + 4);
+      c2d.lineTo(ax + 14, cy + 10);
+      c2d.closePath();
+      c2d.fill();
+    } else if (calState.step === 3) {
+      const shift = Math.abs(Math.sin(t * 3.5)) * 7;
+      const ay = cy + 14 + shift;
+      const ax = W - 34;
+      c2d.fillStyle = "#78c882";
+      c2d.beginPath();
+      c2d.moveTo(ax, ay + 14);
+      c2d.lineTo(ax - 10, ay);
+      c2d.lineTo(ax - 4, ay);
+      c2d.lineTo(ax - 4, ay - 14);
+      c2d.lineTo(ax + 4, ay - 14);
+      c2d.lineTo(ax + 4, ay);
+      c2d.lineTo(ax + 10, ay);
+      c2d.closePath();
+      c2d.fill();
+    }
+
+    calState.rafId = requestAnimationFrame(renderCalCanvas);
+  }
+
+  function updateCalModalUi() {
+    const titleEl = document.getElementById("imuCalTitle");
+    const descEl = document.getElementById("imuCalDesc");
+    const fillEl = document.getElementById("imuCalProgressFill");
+    const statEl = document.getElementById("imuCalStatus");
+    const btnDone = document.getElementById("btnImuCalDone");
+    const btnCancel = document.getElementById("btnImuCalCancel");
+
+    document.querySelectorAll("#imuCalSteps .cal-pill").forEach((el) => {
+      const s = Number(el.dataset.step);
+      el.classList.toggle("active", s === calState.step);
+      el.classList.toggle("done", s < calState.step || (calState.step === 4 && s === 4));
+    });
+
+    if (calState.step === 1) {
+      titleEl.textContent = "Step 1: Set the cube flat on your desk";
+      descEl.textContent = "Place Sprout upright facing you and hold still for 1 second.";
+      statEl.textContent = calState.steady ? `Hold steady... ${calState.pct}%` : "Waiting for cube to sit still...";
+    } else if (calState.step === 2) {
+      titleEl.textContent = "Step 2: Tilt the cube to the LEFT";
+      descEl.textContent = "Tip Sprout ~45 deg to the left and hold steady until it fills.";
+      statEl.textContent = calState.steady ? `Nice! Hold steady... ${calState.pct}%` : "Tilt left ~45 deg and hold...";
+    } else if (calState.step === 3) {
+      titleEl.textContent = "Step 3: Tilt the cube FORWARD";
+      descEl.textContent = "Tip the screen forward toward the desk ~45 deg and hold steady.";
+      statEl.textContent = calState.steady ? `Almost done! Hold steady... ${calState.pct}%` : "Tilt forward ~45 deg and hold...";
+    } else {
+      titleEl.textContent = "All set! Tilt your cube to test";
+      descEl.textContent = "Watch the animated cube mirror your real Sprout cube live!";
+      const tx = Math.round(calState.tiltX * 100);
+      const ty = Math.round(calState.tiltY * 100);
+      statEl.textContent = `Saved! Live tilt: X ${tx >= 0 ? "+" : ""}${tx}% · Y ${ty >= 0 ? "+" : ""}${ty}%`;
+    }
+
+    const barPct = calState.step === 4 ? 100 : Math.max(0, Math.min(100, calState.pct));
+    fillEl.style.width = `${barPct}%`;
+    statEl.classList.toggle("steady", calState.steady || calState.step === 4);
+    btnDone.classList.toggle("hidden", calState.step !== 4);
+    btnCancel.classList.toggle("hidden", calState.step === 4);
+  }
+
+  async function closeImuCalModal(sendCancel = true) {
+    calState.open = false;
+    if (calState.pollTimer) {
+      clearInterval(calState.pollTimer);
+      calState.pollTimer = null;
+    }
+    if (calState.rafId) {
+      cancelAnimationFrame(calState.rafId);
+      calState.rafId = 0;
+    }
+    document.getElementById("imuCalModal").classList.add("hidden");
+    if (sendCancel && window.pywebview && window.pywebview.api) {
+      await apiCall("cancel_imu_calibration");
+    }
+  }
+
+  async function openImuCalModal() {
+    if (!state.connection.connected) {
+      showToast("Connect your modded Sprout cube first!");
+      return;
+    }
+    if (!window.pywebview || !window.pywebview.api) return;
+    const res = await window.pywebview.api.start_imu_calibration();
+    if (!res || !res.ok) {
+      showToast("MPU-6050 not detected yet. Check I2C wiring (SDA 27 / SCL 22)!");
+      return;
+    }
+    calState.open = true;
+    calState.step = Number(res.step || 1);
+    calState.pct = Number(res.pct || 0);
+    calState.steady = Boolean(res.steady);
+    calState.tiltX = Number(res.tilt_x || 0) / 100.0;
+    calState.tiltY = Number(res.tilt_y || 0) / 100.0;
+    calState.smoothRoll = 0;
+    calState.smoothPitch = 0.08;
+    document.getElementById("imuCalModal").classList.remove("hidden");
+    updateCalModalUi();
+
+    if (calState.rafId) cancelAnimationFrame(calState.rafId);
+    calState.rafId = requestAnimationFrame(renderCalCanvas);
+
+    if (calState.pollTimer) clearInterval(calState.pollTimer);
+    calState.pollTimer = setInterval(async () => {
+      if (!calState.open || calState.pollBusy) return;
+      calState.pollBusy = true;
+      try {
+        const p = await window.pywebview.api.poll_imu_calibration();
+        if (!calState.open) return;
+        if (p && p.ok) {
+          const prevStep = calState.step;
+          const nextStep = Number(p.step || 0);
+          calState.tiltX = Number(p.tilt_x || 0) / 100.0;
+          calState.tiltY = Number(p.tilt_y || 0) / 100.0;
+          if (nextStep === 0 && prevStep >= 1 && prevStep <= 3) {
+            await closeImuCalModal(false);
+            showToast("Calibration timed out. Try again!");
+            return;
+          }
+          if (nextStep === 0 && prevStep === 4) {
+            calState.step = 4;
+          } else if (nextStep >= 1) {
+            calState.step = nextStep;
+          }
+          calState.pct = Number(p.pct || 0);
+          calState.steady = Boolean(p.steady);
+          if (prevStep < 4 && calState.step === 4) {
+            showToast("Accelerometer calibrated! Tilt to test it live!");
+          }
+          updateCalModalUi();
+        }
+      } catch (_err) {
+        // Ignore transient poll error
+      } finally {
+        calState.pollBusy = false;
+      }
+    }, 180);
+  }
+
+  document.getElementById("btnCalibrateImu").addEventListener("click", () => openImuCalModal());
+  document.getElementById("btnImuCalRestart").addEventListener("click", () => openImuCalModal());
+  document.getElementById("btnImuCalClose").addEventListener("click", () => closeImuCalModal(true));
+  document.getElementById("btnImuCalCancel").addEventListener("click", () => closeImuCalModal(true));
+  document.getElementById("btnImuCalDone").addEventListener("click", async () => {
+    await closeImuCalModal(true);
+    showToast("Accelerometer calibration saved!");
   });
 
   // Weather city
@@ -5162,6 +6136,8 @@ function wireEvents() {
   };
   const runScanCubes = async (openBanner = false) => {
     if (openBanner) {
+      closeSettingsModal();
+      closeCustomizeModal();
       pairPickerOpen = true;
       pairBannerDismissed = false;
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -5183,7 +6159,13 @@ function wireEvents() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (!document.getElementById("pairingBanner").classList.contains("hidden")) {
+      if (calState.open) {
+        closeImuCalModal(true);
+      } else if (!customizeModal.classList.contains("hidden")) {
+        closeCustomizeModal();
+      } else if (!settingsModal.classList.contains("hidden")) {
+        closeSettingsModal();
+      } else if (!document.getElementById("pairingBanner").classList.contains("hidden")) {
         closePairingBanner();
       } else if (updateDrawerOpen) {
         updateDrawerOpen = false;
@@ -5241,6 +6223,7 @@ function wireEvents() {
     document.getElementById("pairFeedback").textContent = "";
   });
   document.getElementById("btnUnpairCube").addEventListener("click", async () => {
+    closeSettingsModal();
     await apiCall("unpair_cube");
     pairPickerOpen = true;
     pairBannerDismissed = false;

@@ -1205,6 +1205,375 @@ input[type="date"] {
   white-space: nowrap;
 }
 
+.sensors-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sensors-wrap.hidden {
+  display: none;
+}
+
+.field-sub {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+/* Guided Accelerometer Calibration Modal */
+.cal-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 960;
+  background: rgba(15, 22, 19, 0.72);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+/* Decluttered v1.4.0 Quick Controls, Launchers & Closable Popup Modals */
+.tabs-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.mute-btn.hidden,
+.quick-sound-row.hidden {
+  display: none;
+}
+
+.mute-btn.is-muted {
+  border-color: var(--warn);
+  color: var(--warn);
+  background: rgba(242, 182, 88, 0.14);
+}
+
+.quick-sound-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.quick-sound-row .btn.is-muted {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.customize-launcher {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.customize-launcher:hover {
+  border-color: var(--sage);
+  transform: translateY(-1px);
+}
+
+.customize-launcher-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.customize-launcher-icon {
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.customize-launcher-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.customize-launcher-text strong {
+  font-size: 13.5px;
+}
+
+.customize-launcher-text .helper {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.customize-launcher-arrow {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sage);
+  flex-shrink: 0;
+}
+
+.quick-shortcuts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.shortcut-chip {
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+.shortcut-chip:hover {
+  border-color: var(--sage);
+  color: var(--text);
+}
+
+.sheet-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 880;
+  background: rgba(15, 22, 19, 0.72);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.sheet-modal.hidden {
+  display: none;
+}
+
+.sheet-card {
+  width: 100%;
+  max-width: 560px;
+  max-height: 86vh;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 24px 58px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sheet-card-wide {
+  max-width: 680px;
+}
+
+.sheet-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.sheet-title {
+  display: block;
+  font-size: 15.5px;
+  margin-bottom: 9px;
+}
+
+.sheet-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sheet-tab {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sheet-tab.active {
+  background: rgba(126, 174, 122, 0.2);
+  border-color: var(--sage);
+  color: var(--text);
+}
+
+.sheet-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.sheet-panel {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sheet-panel.active {
+  display: flex;
+}
+
+.sheet-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.cal-modal.hidden {
+  display: none;
+}
+
+.cal-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 18px 20px 16px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cal-heading {
+  display: block;
+  font-size: 15px;
+  margin-bottom: 8px;
+}
+
+.cal-steps {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cal-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.cal-pill.active {
+  background: rgba(245, 200, 59, 0.16);
+  border-color: #f5c83b;
+  color: var(--text);
+}
+
+.cal-pill.done {
+  background: rgba(114, 196, 134, 0.18);
+  border-color: var(--sage);
+  color: var(--sage);
+}
+
+.cal-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 6px;
+}
+
+.cal-stage canvas {
+  display: block;
+  width: 260px;
+  height: 196px;
+}
+
+.cal-copy {
+  text-align: center;
+}
+
+.cal-copy h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.cal-copy .helper {
+  margin: 0 0 10px;
+}
+
+.cal-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cal-progress-bar {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.cal-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f5c83b, #78c882);
+  transition: width 120ms ease-out;
+}
+
+.cal-status-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.cal-status-text.steady {
+  color: var(--sage);
+}
+
+.cal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
 /* Cozy Subtle Scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
