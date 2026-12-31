@@ -186,6 +186,11 @@ Sprout ships **2 separate firmware options** (v1.4.0+) so unmodified stock cubes
 #### Back (CH340C / Regulator Side): Easiest Large `3.3V` & `GND` Pads
 ![Annotated back of TV-MINER v1.0 PCB showing large AMS1117-3.3 regulator tab for 3.3V MPU-6050 VCC and bottom leg for GND](images/pcb-mod-back-power.jpg)
 
+#### Completed Mod Example: Mounted `MPU-6050` (`GY-521`) & Buzzer Leads Soldered
+![Completed front-side wiring on TV-MINER v1.0 PCB with GY-521 MPU-6050 mounted on the XH-32S shield and wired to 3.3V, GND, GPIO 22 SCL, GPIO 27 SDA, plus red and black buzzer leads on GPIO 25 and GND](images/pcb-mod-completed-wiring.jpg)
+
+*Real-hardware reference build using front-side `3.3V` (`Pin 2`, purple wire), upper USB-C shield `GND` (black wire), `GPIO 22` (`SCL`, gray wire), `GPIO 27` (`SDA`, white wire), and buzzer leads on `GPIO 25` (`+`, red wire) and lower USB-C shield `GND` (`-`, black wire).*
+
 ### Exact Wire-by-Wire Solder Map (Only 6 Thin Wires Total!)
 
 We deliberately picked ESP32 pads counted **3 or 5 pads from a corner** with **an empty buffer pad on both sides** of every left-edge joint, so no two soldered ESP32 pads ever sit next to each other:
