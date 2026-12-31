@@ -69,6 +69,7 @@ class _MdnsListener(ServiceListener):
                 "paired": props.get("paired") == "1",
                 "visits_enabled": props.get("visits", "1") != "0",
                 "busy": props.get("busy") == "1",
+                "busy_reason": "",
                 "ip": ip,
                 "hostname": f"sprout-{dev_id}.local",
                 "legacy": False,
@@ -245,6 +246,7 @@ class SproutTransport:
                     or merged.get("character") != cached.get("character")
                     or merged.get("accessory") != cached.get("accessory")
                     or merged.get("busy") != cached.get("busy")
+                    or merged.get("busy_reason") != cached.get("busy_reason")
                     or merged.get("visits_enabled") != cached.get("visits_enabled")
                     or merged.get("paired") != cached.get("paired")
                 ):
@@ -545,6 +547,7 @@ class SproutTransport:
                         "paired": bool(data.get("paired", False)),
                         "visits_enabled": bool(data.get("visits_enabled", True)),
                         "busy": bool(data.get("busy", False)),
+                        "busy_reason": str(data.get("busy_reason") or ""),
                         "ip": data.get("ip") or host,
                         "hostname": data.get("hostname") or f"sprout-{did}.local",
                         "legacy": False,
@@ -573,6 +576,7 @@ class SproutTransport:
                         "paired": False,
                         "visits_enabled": False,
                         "busy": False,
+                        "busy_reason": "",
                         "ip": data.get("ip") or host,
                         "hostname": data.get("hostname") or "sprout.local",
                         "legacy": True,

@@ -2,7 +2,7 @@
 ; Built with NSIS v3.11 built-in includes only.
 
 !ifndef APP_VERSION
-  !define APP_VERSION "1.4.0"
+  !define APP_VERSION "1.4.1"
 !endif
 !ifndef SOURCE_DIR
   !define SOURCE_DIR "..\dist\Sprout"

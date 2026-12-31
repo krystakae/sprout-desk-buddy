@@ -262,6 +262,13 @@ public:
         if (ac[0] != '\0') p.acc = accessoryFromName(ac);
         if (doc["visits_enabled"].is<bool>()) p.visitsEnabled = doc["visits_enabled"].as<bool>();
         if (doc["busy"].is<bool>()) p.busy = doc["busy"].as<bool>();
+        const char* br = doc["busy_reason"] | "";
+        if (p.busy && br[0] != '\0') {
+            strncpy(p.busyReason, br, sizeof(p.busyReason) - 1);
+            p.busyReason[sizeof(p.busyReason) - 1] = '\0';
+        } else {
+            p.busyReason[0] = '\0';
+        }
         if (doc["paired"].is<bool>()) p.paired = doc["paired"].as<bool>();
         p.lastSeenMs = millis();
         return true;
@@ -370,6 +377,7 @@ private:
             p.acc = accessoryFromName(MDNS.txt(i, "acc").c_str());
             p.visitsEnabled = (MDNS.txt(i, "visits") != "0");
             p.busy = (MDNS.txt(i, "busy") == "1");
+            p.busyReason[0] = '\0';
             p.paired = (MDNS.txt(i, "paired") == "1");
             p.lastSeenMs = now;
         }
@@ -613,6 +621,7 @@ private:
                 _server.send(401, "application/json", body);
                 return;
             }
+            if (_rt) _rt->lastPcActivityMs = millis();
             _server.send(200, "application/json", _statusProvider());
         });
 

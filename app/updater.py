@@ -17,7 +17,7 @@ import serial.tools.list_ports
 
 log = logging.getLogger("sprout.updater")
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 GITHUB_REPO = "krystakae/sprout-desk-buddy"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 

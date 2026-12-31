@@ -30,7 +30,7 @@
 #define IMU_SCL_PIN 22     // XH-32S Pin 36 (3rd from top-right):   MPU-6050 I2C SCL
 #endif
 
-#define FW_VERSION "1.4.0"
+#define FW_VERSION "1.4.1"
 #define DEVICE_HOSTNAME "sprout"
 #define SCREEN_W 240
 #define SCREEN_H 240
@@ -165,6 +165,7 @@ struct PeerInfo {
     AccessoryPref acc = AccessoryPref::None;
     bool visitsEnabled = true;
     bool busy = false;
+    char busyReason[16] = "";
     bool paired = false;
     unsigned long lastSeenMs = 0;
 };
@@ -270,6 +271,7 @@ struct SproutRuntime {
     int8_t gpuPct = -1;
     bool gameQuiet = false;
     char gameName[24] = "";
+    unsigned long lastPcActivityMs = 0;
 
     // Event Countdown pill state
     char eventLabel[20] = "";

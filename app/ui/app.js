@@ -342,11 +342,11 @@ let state = {
   now_playing: { playing: false, title: "", artist: "" },
   on_air: { active: false, app: "", mic: false, cam: false },
   system_stats: { cpu: 0, ram: 0, gpu: -1, fullscreen: false, game_name: "" },
-  release: { current_version: "1.4.0", latest_version: "1.4.0", update_available: false },
+  release: { current_version: "1.4.1", latest_version: "1.4.1", update_available: false },
   usb_ports: [],
   firmware_variant: "standard",
-  app_version: "1.4.0",
-  target_fw_version: "1.4.0",
+  app_version: "1.4.1",
+  target_fw_version: "1.4.1",
   cube_update_available: false,
   ota_bin_exists: true,
   auto_update_enabled: true,
@@ -684,6 +684,31 @@ function renderControls() {
   const vTitle = document.getElementById("visitActiveTitle");
   const vSub = document.getElementById("visitActiveSub");
   const btnRecall = document.getElementById("btnRecallVisit");
+  const formatBusyReason = (reason) => {
+    const map = {
+      sleeping: "Sleeping",
+      timer: "Focus Timer",
+      on_air: "On Air",
+      game_quiet: "In Game",
+      visiting: "Visiting",
+      alert: "Weather Alert",
+      pairing: "Pairing",
+      calibrating: "Calibrating",
+    };
+    return map[String(reason || "").toLowerCase()] || "Busy";
+  };
+  const formatVisitError = (err, peerName) => {
+    const code = String(err || "busy").toLowerCase();
+    if (code === "visits_disabled") return "Buddy visits are turned off.";
+    if (code === "wifi_offline") return "Cube is not connected to Wi-Fi.";
+    if (code === "peer_rejected_or_unreachable") return `${peerName || "Buddy"} is busy or unreachable right now.`;
+    if (code.startsWith("self_")) return `Your buddy is ${formatBusyReason(code.slice(5)).toLowerCase()} right now.`;
+    if (code.startsWith("peer_")) return `${peerName || "Buddy"} is ${formatBusyReason(code.slice(5)).toLowerCase()} right now.`;
+    if (code === "cube_busy" || code === "busy") return "One of the cubes is busy right now.";
+    return err || "busy";
+  };
+  const selfBusy = Boolean(d.busy);
+  const selfBusyReason = String(d.busy_reason || "");
   if (vState === "away") {
     vPill.textContent = `Visiting ${d.peer_name || "friend"}`;
     vTitle.textContent = `${d.name || "Sprout"} is visiting ${d.peer_name || "a friend"}!`;
@@ -697,7 +722,7 @@ function renderControls() {
     btnRecall.textContent = "Send Home";
     vBox.classList.remove("hidden");
   } else {
-    vPill.textContent = "At Home";
+    vPill.textContent = selfBusy ? `At Home (${formatBusyReason(selfBusyReason)})` : "At Home";
     vBox.classList.add("hidden");
   }
   document.getElementById("chkVisitsEnabled").checked = d.visits_enabled !== false;
@@ -706,7 +731,7 @@ function renderControls() {
   // Nearby Sprouts list (memoized)
   const nbListEl = document.getElementById("neighborList");
   const neighbors = (state.neighbors && state.neighbors.length > 0) ? state.neighbors : (d.peers || []);
-  const nbSig = JSON.stringify([vState, Boolean(c.connected), neighbors]);
+  const nbSig = JSON.stringify([vState, Boolean(c.connected), selfBusy, selfBusyReason, neighbors]);
   if (nbSig !== _lastNeighborsSig) {
     _lastNeighborsSig = nbSig;
     if (neighbors.length === 0) {
@@ -716,10 +741,13 @@ function renderControls() {
         const swatchCol = rgbCss((PALETTES[nb.theme] || PALETTES.classic).capMain);
         const nid = nb.device_id || nb.id || "";
         const nip = nb.ip || "";
-        const canVisit = Boolean(c.connected) && vState === "home" && nb.visits_enabled !== false && !nb.busy;
+        const canVisit = Boolean(c.connected) && vState === "home" && !selfBusy && nb.visits_enabled !== false && !nb.busy;
         const canSocial = Boolean(c.connected) && nb.visits_enabled !== false;
-        const stText = nb.visits_enabled === false ? "Visits Off" : (nb.busy ? "Busy" : "Ready");
+        const stText = nb.visits_enabled === false ? "Visits Off" : (nb.busy ? formatBusyReason(nb.busy_reason) : "Ready");
         const stClass = (nb.visits_enabled !== false && !nb.busy) ? "badge-ok" : "badge-warn";
+        const visitTitle = selfBusy
+          ? `Your buddy is ${formatBusyReason(selfBusyReason).toLowerCase()}`
+          : (nb.busy ? `${nb.name || "Buddy"} is ${formatBusyReason(nb.busy_reason).toLowerCase()}` : "");
         return `
           <div class="buddy-row">
             <div class="device-meta">
@@ -728,10 +756,10 @@ function renderControls() {
                 <strong>${CHAR_EMOJI[nb.character || "sprout"] || "🍄"} ${escapeHtml(nb.name || "Sprout")}</strong>
                 <span class="device-sub">${escapeHtml([nid ? `ID: ${nid}` : "", nip].filter(Boolean).join(" · "))}</span>
               </div>
-              <span class="pill-stat ${stClass}">${stText}</span>
+              <span class="pill-stat ${stClass}">${escapeHtml(stText)}</span>
             </div>
             <div class="btn-group">
-              <button class="btn btn-primary btn-visit-send" data-id="${escapeHtml(nid)}" data-ip="${escapeHtml(nip)}" data-name="${escapeHtml(nb.name || "Friend")}" ${canVisit ? "" : "disabled"}>Visit</button>
+              <button class="btn btn-primary btn-visit-send" data-id="${escapeHtml(nid)}" data-ip="${escapeHtml(nip)}" data-name="${escapeHtml(nb.name || "Friend")}" ${visitTitle ? `title="${escapeHtml(visitTitle)}"` : ""} ${canVisit ? "" : "disabled"}>Visit</button>
               <button class="btn btn-secondary btn-visit-treat" data-ip="${escapeHtml(nip)}" data-name="${escapeHtml(nb.name || "Friend")}" ${canSocial ? "" : "disabled"}>🍓 Treat</button>
               <button class="btn btn-secondary btn-visit-hug" data-ip="${escapeHtml(nip)}" data-name="${escapeHtml(nb.name || "Friend")}" ${canSocial ? "" : "disabled"}>🤗 Hug</button>
               <button class="btn btn-secondary btn-visit-sparkles" data-ip="${escapeHtml(nip)}" data-name="${escapeHtml(nb.name || "Friend")}" ${canSocial ? "" : "disabled"}>✨ Sparkles</button>
@@ -745,7 +773,7 @@ function renderControls() {
         b.addEventListener("click", async () => {
           const res = await apiCall("send_visit", b.dataset.id, b.dataset.ip, b.dataset.name, 180);
           if (res && res.visit_result && res.visit_result.ok === false) {
-            showToast(`Could not visit: ${res.visit_result.error || "busy"}`);
+            showToast(`Could not visit: ${formatVisitError(res.visit_result.error, b.dataset.name)}`);
           } else {
             showToast(`Sent ${state.device.name || "Sprout"} to visit ${b.dataset.name}!`);
           }
@@ -809,7 +837,7 @@ function renderControls() {
   // Quick controls & stats
   const cubeFwPill = document.getElementById("cubeFwPill");
   const cubeFw = d.fw ? String(d.fw) : "";
-  const targetFw = state.target_fw_version || state.app_version || "1.4.0";
+  const targetFw = state.target_fw_version || state.app_version || "1.4.1";
   const cubeIsSensors = Boolean(d.sensors_build) || d.fw_variant === "sensors";
   const chosenFwVar = state.firmware_variant || (s && s.firmware_variant) || "standard";
   if (c.connected && cubeFw) {
@@ -1272,7 +1300,7 @@ function renderControls() {
   document.getElementById("chkMinTray").checked = s.minimize_to_tray !== false;
   document.getElementById("chkAutoUpdate").checked = state.auto_update_enabled !== false;
   document.getElementById("chkAutoStart").checked = Boolean(state.start_with_windows);
-  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.4.0"}`;
+  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.4.1"}`;
 
   // Top-Bar Update Button & GitHub/Cube Update Drawer
   const rel = state.release || {};
@@ -1289,7 +1317,7 @@ function renderControls() {
   btnInstall.classList.toggle("hidden", !hasAppUpdate);
 
   const bannerText = document.getElementById("updateBannerText");
-  const appVer = state.app_version || "1.4.0";
+  const appVer = state.app_version || "1.4.1";
   if (hasAppUpdate && hasCubeUpdate) {
     bannerText.textContent = `✨ App v${rel.latest_version} & Cube v${targetFw} updates available!`;
   } else if (hasAppUpdate) {

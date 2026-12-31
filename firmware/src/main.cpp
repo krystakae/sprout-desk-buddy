@@ -74,6 +74,7 @@ static constexpr unsigned long DEFAULT_VISIT_MS = 180000UL;
 static constexpr unsigned long AUTO_VISIT_MIN_MS = 2700000UL; // 45 min
 static constexpr unsigned long AUTO_VISIT_MAX_MS = 5400000UL; // 90 min
 static constexpr unsigned long PEER_SCAN_INTERVAL_MS = 120000UL; // 2 min
+static constexpr unsigned long PC_SYNC_STALE_MS = 180000UL; // 3 min PC heartbeat timeout for On Air / Game Quiet
 
 // --- Constant-time string compare for pairing PIN & token ---
 bool secureStrEq(const char* a, const char* b) {
@@ -356,15 +357,24 @@ const char* modeToStr(ScreenMode m) {
     return "pet";
 }
 
+const char* getVisitBusyReason(bool forAutoVisit = false) {
+    if (rt.visitState != VisitState::Home) return "visiting";
+    if (rt.sleeping) return "sleeping";
+    if (rt.timerRunning) return "timer";
+    if (rt.alertKind != AlertKind::None) return "alert";
+    if (rt.pairingActive) return "pairing";
+    if (rt.imuCalStep > 0) return "calibrating";
+    if (forAutoVisit && rt.onAir) return "on_air";
+    if (forAutoVisit && rt.gameQuiet) return "game_quiet";
+    return "";
+}
+
 bool isCubeBusyForVisit() {
-    return rt.sleeping ||
-           rt.timerRunning ||
-           rt.onAir ||
-           (rt.alertKind != AlertKind::None) ||
-           rt.pairingActive ||
-           (rt.imuCalStep > 0) ||
-           rt.gameQuiet ||
-           (rt.visitState != VisitState::Home);
+    return getVisitBusyReason(false)[0] != '\0';
+}
+
+bool isCubeBusyForAutoVisit() {
+    return getVisitBusyReason(true)[0] != '\0';
 }
 
 void recordEvent(const char* evName, bool emitSerial = true) {
@@ -405,7 +415,9 @@ String buildPublicInfoJson() {
     doc["paired"] = isPaired();
     doc["pairing_active"] = rt.pairingActive;
     doc["visits_enabled"] = cfg.visitsEnabled;
-    doc["busy"] = isCubeBusyForVisit();
+    const char* busyReason = getVisitBusyReason(false);
+    doc["busy"] = (busyReason[0] != '\0');
+    doc["busy_reason"] = busyReason;
     doc["visit_state"] = visitStateToName(rt.visitState);
     String out;
     serializeJson(doc, out);
@@ -427,6 +439,9 @@ String buildStatusJson() {
     doc["pairing_active"] = rt.pairingActive;
     doc["visits_enabled"] = cfg.visitsEnabled;
     doc["auto_visits"] = cfg.autoVisits;
+    const char* busyReason = getVisitBusyReason(false);
+    doc["busy"] = (busyReason[0] != '\0');
+    doc["busy_reason"] = busyReason;
     doc["visit_state"] = visitStateToName(rt.visitState);
     doc["peer_id"] = rt.peerId;
     doc["peer_name"] = rt.peerName;
@@ -451,6 +466,7 @@ String buildStatusJson() {
         po["acc"] = accessoryToName(p.acc);
         po["visits_enabled"] = p.visitsEnabled;
         po["busy"] = p.busy;
+        po["busy_reason"] = p.busyReason;
         po["paired"] = p.paired;
     }
 
@@ -634,7 +650,7 @@ void endCurrentVisit(bool notifyPeer, bool emitSerial = true) {
     recordEvent("visit_end", emitSerial);
 }
 
-bool startVisitToPeer(const char* targetId, const char* targetIp, const char* targetName, uint32_t durSec, String& errOut, bool emitSerial = true) {
+bool startVisitToPeer(const char* targetId, const char* targetIp, const char* targetName, uint32_t durSec, String& errOut, bool emitSerial = true, bool isAuto = false) {
     if (!cfg.visitsEnabled) {
         errOut = "visits_disabled";
         return false;
@@ -643,8 +659,9 @@ bool startVisitToPeer(const char* targetId, const char* targetIp, const char* ta
         errOut = "wifi_offline";
         return false;
     }
-    if (isCubeBusyForVisit()) {
-        errOut = "cube_busy";
+    const char* selfBusy = getVisitBusyReason(isAuto);
+    if (selfBusy[0] != '\0') {
+        errOut = String("self_") + selfBusy;
         return false;
     }
     if (!targetIp || targetIp[0] == '\0') {
@@ -660,10 +677,24 @@ bool startVisitToPeer(const char* targetId, const char* targetIp, const char* ta
     body["from_character"] = characterToName(cfg.character);
     body["from_acc"] = accessoryToName(cfg.accessory);
     body["duration_sec"] = clampedDur;
+    body["auto"] = isAuto;
     String payload, reply;
     serializeJson(body, payload);
 
     if (!net.postPeerJson(targetIp, "/api/visit/arrive", payload, &reply)) {
+        JsonDocument errDoc;
+        if (reply.length() > 0 && deserializeJson(errDoc, reply) == DeserializationError::Ok) {
+            const char* peerReason = errDoc["busy_reason"] | "";
+            const char* peerErr = errDoc["error"] | "";
+            if (peerReason[0] != '\0') {
+                errOut = String("peer_") + peerReason;
+                return false;
+            }
+            if (peerErr[0] != '\0') {
+                errOut = peerErr;
+                return false;
+            }
+        }
         errOut = "peer_rejected_or_unreachable";
         return false;
     }
@@ -1005,9 +1036,17 @@ String handleVisitAction(const String& action, const String& rawBody, const Stri
             httpStatus = 403;
             return "{\"ok\":false,\"error\":\"visits_disabled\"}";
         }
-        if (isCubeBusyForVisit()) {
+        bool isAuto = doc["auto"] | false;
+        const char* busyReason = getVisitBusyReason(isAuto);
+        if (busyReason[0] != '\0') {
             httpStatus = 409;
-            return "{\"ok\":false,\"error\":\"busy\"}";
+            JsonDocument rep;
+            rep["ok"] = false;
+            rep["error"] = "busy";
+            rep["busy_reason"] = busyReason;
+            String out;
+            serializeJson(rep, out);
+            return out;
         }
         const char* fromId = doc["from_id"] | "";
         char fromName[20] = "";
@@ -1313,6 +1352,7 @@ String handleCommandJson(const String& raw, const char* transportName, const Str
     }
 
     // Authenticated commands
+    rt.lastPcActivityMs = millis();
     if (strcmp(cmd, "unpair") == 0) {
         triggerResetPairing(true, !fromUsb);
         JsonDocument rep;
@@ -2212,12 +2252,13 @@ void toggleQuickFocusTimer() {
     }
 }
 
-void tryVisitRandomNeighbor() {
+void tryVisitRandomNeighbor(bool isAuto = false) {
     if (rt.visitState != VisitState::Home) {
-        endCurrentVisit(true);
+        if (!isAuto) endCurrentVisit(true);
         return;
     }
-    if (!rt.wifiConnected || !cfg.visitsEnabled || isCubeBusyForVisit()) return;
+    bool busyNow = isAuto ? isCubeBusyForAutoVisit() : isCubeBusyForVisit();
+    if (!rt.wifiConnected || !cfg.visitsEnabled || busyNow) return;
     if (rt.peerCount == 0) {
         net.requestPeerDiscovery();
         return;
@@ -2232,7 +2273,7 @@ void tryVisitRandomNeighbor() {
     if (n == 0) return;
     const PeerInfo& p = rt.peers[eligible[esp_random() % n]];
     String err;
-    startVisitToPeer(p.id, p.ip, p.name, 150, err);
+    startVisitToPeer(p.id, p.ip, p.name, 150, err, true, isAuto);
 }
 
 void handleTouch() {
@@ -2491,9 +2532,22 @@ void updateVisitsAndPairing() {
         net.updateMdnsTxt();
     }
 
-    // End active visit on timeout or quiet/urgent interrupts
+    // Auto-clear stale PC-synced states (On Air, Game Quiet, Now Playing) if PC goes offline or sleeps
+    if ((rt.onAir || rt.gameQuiet || rt.mediaPlaying) &&
+        rt.lastPcActivityMs > 0 &&
+        (now - rt.lastPcActivityMs >= PC_SYNC_STALE_MS)) {
+        rt.onAir = false;
+        rt.onAirApp[0] = '\0';
+        rt.gameQuiet = false;
+        rt.gameName[0] = '\0';
+        rt.mediaPlaying = false;
+        rt.mediaTitle[0] = '\0';
+        rt.mediaArtist[0] = '\0';
+    }
+
+    // End active visit on timeout or urgent interrupts (On Air / Game Quiet do not cancel visits)
     if (rt.visitState != VisitState::Home) {
-        bool interrupted = rt.sleeping || rt.timerRunning || rt.onAir ||
+        bool interrupted = rt.sleeping || rt.timerRunning ||
                            (rt.alertKind != AlertKind::None) || rt.pairingActive;
         bool expired = !isSpanActive(now, rt.visitStartMs, rt.visitDurMs);
         if (interrupted || expired) {
@@ -2511,15 +2565,16 @@ void updateVisitsAndPairing() {
         }
     }
 
-    // Occasional peer discovery & auto-visits (only when idle & awake)
+    // Occasional peer discovery & auto-visits (auto-visits wait until awake and calm)
     if (rt.wifiConnected && cfg.visitsEnabled && !isCubeBusyForVisit()) {
         if (now > 45000UL && (lastPeerScanMs == 0 || (now - lastPeerScanMs >= PEER_SCAN_INTERVAL_MS))) {
             lastPeerScanMs = now;
             net.requestPeerDiscovery();
         }
-        if (cfg.autoVisits && rt.nextAutoVisitMs > 0 && (long)(now - rt.nextAutoVisitMs) >= 0) {
+        if (cfg.autoVisits && !isCubeBusyForAutoVisit() &&
+            rt.nextAutoVisitMs > 0 && (long)(now - rt.nextAutoVisitMs) >= 0) {
             scheduleNextAutoVisit();
-            tryVisitRandomNeighbor();
+            tryVisitRandomNeighbor(true);
         }
     }
 }

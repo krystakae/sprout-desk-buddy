@@ -357,11 +357,11 @@ class SproutApi:
         self._cached_weather: dict[str, Any] | None = None
         self._forecast: list[dict[str, Any]] = []
         self._last_alert_notified: str = ""
-        self._last_media_sent: tuple[bool, str, str] = (False, "", "")
+        self._last_media_sent: tuple[bool, str, str] | None = None
         self._current_media: dict[str, Any] = {"playing": False, "title": "", "artist": ""}
-        self._last_call_sent: tuple[bool, str] = (False, "")
+        self._last_call_sent: tuple[bool, str] | None = None
         self._current_call: dict[str, Any] = {"active": False, "app": "", "mic": False, "cam": False}
-        self._last_sys_sent: tuple[bool, str, int, int, int] = (False, "", -1, -1, -1)
+        self._last_sys_sent: tuple[bool, str, int, int, int] | None = None
         self._current_sys_stats: dict[str, Any] = {"cpu": 0, "ram": 0, "gpu": -1, "fullscreen": False, "game_name": ""}
         self._last_countdown_date_checked: str = ""
         self._ui_visible: bool = True
@@ -527,6 +527,16 @@ class SproutApi:
 
     def stop(self) -> None:
         self._stop_event.set()
+        try:
+            if self.transport.connection_info.get("connected"):
+                if self._last_call_sent and self._last_call_sent[0]:
+                    self.transport.send_command({"cmd": "on_air", "active": False, "app": ""}, timeout=0.8)
+                if self._last_sys_sent and self._last_sys_sent[0]:
+                    self.transport.send_command({"cmd": "pc_stats", "game_quiet": False, "game_name": ""}, timeout=0.8)
+                if self._last_media_sent and self._last_media_sent[0]:
+                    self.transport.send_command({"cmd": "now_playing", "playing": False, "title": "", "artist": ""}, timeout=0.8)
+        except Exception:
+            pass
         self.transport.stop()
 
     def _load_settings(self) -> dict[str, Any]:
@@ -614,9 +624,9 @@ class SproutApi:
             if is_connected:
                 if not was_connected:
                     # Force re-sync of music, call status, PC stats, countdown & birthday after reconnect
-                    self._last_media_sent = (False, "", "")
-                    self._last_call_sent = (False, "")
-                    self._last_sys_sent = (False, "", -1, -1, -1)
+                    self._last_media_sent = None
+                    self._last_call_sent = None
+                    self._last_sys_sent = None
                     self._last_countdown_date_checked = datetime.date.today().isoformat()
                     self._push_countdown_to_cube()
                     self._push_birthday_to_cube()
@@ -697,7 +707,7 @@ class SproutApi:
 
     def _sync_now_playing(self) -> None:
         if not self._settings.get("now_playing_enabled", True):
-            if self._last_media_sent[0]:
+            if self._last_media_sent is None or self._last_media_sent[0]:
                 self._last_media_sent = (False, "", "")
                 self._current_media = {"playing": False, "title": "", "artist": ""}
                 self.transport.send_command({"cmd": "now_playing", "playing": False, "title": "", "artist": ""})
@@ -719,7 +729,7 @@ class SproutApi:
 
     def _sync_on_air(self) -> None:
         if not self._settings.get("on_air_enabled", True):
-            if self._last_call_sent[0]:
+            if self._last_call_sent is None or self._last_call_sent[0]:
                 self._last_call_sent = (False, "")
                 self._current_call = {"active": False, "app": "", "mic": False, "cam": False}
                 self.transport.send_command({"cmd": "on_air", "active": False, "app": ""})
@@ -750,16 +760,18 @@ class SproutApi:
         ram = int(stats.get("ram", 0))
         gpu = int(stats.get("gpu", -1))
 
-        quiet_changed = (quiet, game_name) != (self._last_sys_sent[0], self._last_sys_sent[1])
-        first_potions = in_potions and (self._last_sys_sent[2] < 0)
+        prev = self._last_sys_sent
+        quiet_changed = (prev is None) or ((quiet, game_name) != (prev[0], prev[1]))
+        first_potions = in_potions and (prev is None or prev[2] < 0)
         potions_delta = in_potions and (
             first_potions
             or (
                 (now - self._last_sys_push >= 2.5)
                 and (
-                    abs(cpu - self._last_sys_sent[2]) >= 2
-                    or abs(ram - self._last_sys_sent[3]) >= 2
-                    or abs(gpu - self._last_sys_sent[4]) >= 2
+                    prev is None
+                    or abs(cpu - prev[2]) >= 2
+                    or abs(ram - prev[3]) >= 2
+                    or abs(gpu - prev[4]) >= 2
                 )
             )
         )
@@ -1044,7 +1056,7 @@ class SproutApi:
     def set_mode(self, mode: str) -> dict[str, Any]:
         self.transport.send_command({"cmd": "set_mode", "mode": mode})
         if mode == "potions":
-            self._last_sys_sent = (False, "", -1, -1, -1)
+            self._last_sys_sent = None
             self._last_sys_push = 0.0
             self._sync_system_stats(time.monotonic())
         return self.get_state()
@@ -1608,7 +1620,7 @@ class SproutApi:
                 payload["character"] = str(target["character"])
             self.transport.send_command(payload)
             if mode == "potions":
-                self._last_sys_sent = (False, "", -1, -1, -1)
+                self._last_sys_sent = None
                 self._last_sys_push = 0.0
                 self._sync_system_stats(time.monotonic())
         return self.get_state()
