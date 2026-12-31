@@ -92,7 +92,7 @@ python -m venv .venv
 .\scripts\build_release.ps1 -Install
 
 # 3. Publish a new GitHub Release (uploads SproutSetup.exe + Standard & Sensors Mod firmware bins)
-.\scripts\publish_release.ps1 -Version "1.4.1" -Notes "v1.4.1: Allow manual Buddy Visits while On Air or in Game Quiet mode (while keeping auto-visits polite), show clear busy reason badges in the Buddies tab, and auto-clear stale On Air / Game Quiet states on disconnect, sleep, or reconnect."
+.\scripts\publish_release.ps1 -Version "1.4.2" -Notes "v1.4.2: Fix blank Windows companion window after sleep/resume or GPU driver resets by adding WebView2 ProcessFailed handling, sleep/unlock/display surface recovery, non-blocking JS execution, and automatic reload/control recreation."
 ```
 
 ---

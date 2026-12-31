@@ -30,7 +30,7 @@
 #define IMU_SCL_PIN 22     // XH-32S Pin 36 (3rd from top-right):   MPU-6050 I2C SCL
 #endif
 
-#define FW_VERSION "1.4.1"
+#define FW_VERSION "1.4.2"
 #define DEVICE_HOSTNAME "sprout"
 #define SCREEN_W 240
 #define SCREEN_H 240

@@ -342,11 +342,11 @@ let state = {
   now_playing: { playing: false, title: "", artist: "" },
   on_air: { active: false, app: "", mic: false, cam: false },
   system_stats: { cpu: 0, ram: 0, gpu: -1, fullscreen: false, game_name: "" },
-  release: { current_version: "1.4.1", latest_version: "1.4.1", update_available: false },
+  release: { current_version: "1.4.2", latest_version: "1.4.2", update_available: false },
   usb_ports: [],
   firmware_variant: "standard",
-  app_version: "1.4.1",
-  target_fw_version: "1.4.1",
+  app_version: "1.4.2",
+  target_fw_version: "1.4.2",
   cube_update_available: false,
   ota_bin_exists: true,
   auto_update_enabled: true,
@@ -531,6 +531,30 @@ function setPreviewPaused(paused) {
   }
 }
 window.setPreviewPaused = setPreviewPaused;
+
+function sproutHealthCheck() {
+  if (!document.body || !document.getElementById("sproutCanvas") || document.body.childElementCount <= 0) {
+    return "empty";
+  }
+  try {
+    _gradCacheKey = "";
+    _gradCacheObj = null;
+    renderControls();
+    if (!document.hidden) {
+      previewPaused = false;
+      if (!rafRunning) {
+        lastHeartUpdateMs = 0;
+        rafRunning = true;
+        requestAnimationFrame(drawPreviewLoop);
+      }
+    }
+    void document.documentElement.offsetHeight;
+    return "ok";
+  } catch (_err) {
+    return "error";
+  }
+}
+window.__sproutHealthCheck = sproutHealthCheck;
 
 function renderControls() {
   const { connection: c, device: d, settings: s } = state;
@@ -837,7 +861,7 @@ function renderControls() {
   // Quick controls & stats
   const cubeFwPill = document.getElementById("cubeFwPill");
   const cubeFw = d.fw ? String(d.fw) : "";
-  const targetFw = state.target_fw_version || state.app_version || "1.4.1";
+  const targetFw = state.target_fw_version || state.app_version || "1.4.2";
   const cubeIsSensors = Boolean(d.sensors_build) || d.fw_variant === "sensors";
   const chosenFwVar = state.firmware_variant || (s && s.firmware_variant) || "standard";
   if (c.connected && cubeFw) {
@@ -1300,7 +1324,7 @@ function renderControls() {
   document.getElementById("chkMinTray").checked = s.minimize_to_tray !== false;
   document.getElementById("chkAutoUpdate").checked = state.auto_update_enabled !== false;
   document.getElementById("chkAutoStart").checked = Boolean(state.start_with_windows);
-  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.4.1"}`;
+  document.getElementById("appVersionPill").textContent = `v${state.app_version || "1.4.2"}`;
 
   // Top-Bar Update Button & GitHub/Cube Update Drawer
   const rel = state.release || {};
@@ -1317,7 +1341,7 @@ function renderControls() {
   btnInstall.classList.toggle("hidden", !hasAppUpdate);
 
   const bannerText = document.getElementById("updateBannerText");
-  const appVer = state.app_version || "1.4.1";
+  const appVer = state.app_version || "1.4.2";
   if (hasAppUpdate && hasCubeUpdate) {
     bannerText.textContent = `✨ App v${rel.latest_version} & Cube v${targetFw} updates available!`;
   } else if (hasAppUpdate) {
@@ -6291,6 +6315,8 @@ function wireEvents() {
 window.addEventListener("DOMContentLoaded", () => {
   wireEvents();
   document.addEventListener("visibilitychange", () => setPreviewPaused(document.hidden));
+  window.addEventListener("focus", () => { if (!document.hidden) setPreviewPaused(false); });
+  window.addEventListener("pageshow", () => { if (!document.hidden) setPreviewPaused(false); });
   setPreviewPaused(document.hidden);
   setInterval(() => {
     const d = state.device;
